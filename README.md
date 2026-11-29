@@ -189,4 +189,6 @@ Fresh installs default to `http://100.77.0.70:8787` in **Settings → Worker con
 
 The Android APK is built automatically on the on-device Jenkins worker when a pull request is opened, reopened, or receives new commits. PR builds publish the `jenkins/android-apk` status check, which is required before merging into `main`. Merged `main` is also built by SCM polling. PR branches can be built on demand from Jenkins using the `BRANCH` build parameter.
 
+A push to `main` also triggers `kerodi-worker-deploy`, which fast-forwards the host repository, validates the scripts, restarts only the affected services, waits for `/health`, and records the deployed SHA. Redelivered webhooks are ignored once that SHA matches. See the [always-on host runbook](docs/operations/README.md) for the webhook filters and job setup.
+
 The Freerider push worker, the Jenkins controller, and the build agent are connected over Tailscale. GitHub reaches Jenkins through a webhook-only Funnel proxy, so the Jenkins UI is not publicly exposed. See [Tailscale setup](docs/tailscale-setup.md) and the [always-on host runbook](docs/operations/README.md) for recovery steps.

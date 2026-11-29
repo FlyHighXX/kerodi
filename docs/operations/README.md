@@ -267,13 +267,14 @@ Webhook ID on `FlyHighXX/kerodi`:
 Configuration:
 
 ```text
-Events: pull_request
+Events: pull_request, push
 Actions that build: opened, reopened, synchronize
+Push branch: any branch is delivered; Jenkins filters to refs/heads/main
 Content type: application/json
 Target: https://kerodi-android-build.tail8d2385.ts.net/generic-webhook-trigger/invoke?token=<secret>
 ```
 
-`closed`, `edited`, labels, comments, and other PR events are ignored.
+`closed`, `edited`, labels, comments, and other PR events are ignored. PR events build the APK; push events only deploy the worker when the pushed ref is `refs/heads/main`.
 
 When a PR event matches, Jenkins receives:
 
@@ -286,6 +287,17 @@ action=<pull_request action>
 ```
 
 The Jenkins job checks out `refs/pull/<PR_NUMBER>/merge`, so fork PRs are supported while the PR is open.
+
+When a push event arrives, Jenkins receives:
+
+```text
+HEAD_SHA=<$.after>
+PUSH_REF=<$.ref>
+repo=<$.repository.full_name>
+X-GitHub-Event: push
+```
+
+`kerodi-worker-deploy` requires `PUSH_REF=refs/heads/main` and `repo=FlyHighXX/kerodi`, so pushes to other branches or forks do not deploy anything.
 
 ## Blocking merges
 
@@ -343,6 +355,45 @@ Credentials in Jenkins:
 
 The job must not lose the `PR_NUMBER` parameter or the Generic Webhook Trigger. If rebuilding the job from scratch, recreate both.
 
+### kerodi-worker-deploy
+
+Purpose: keep the host's worker in sync with `main`. No APK is built by this job and no GitHub status is posted.
+
+Triggers:
+
+- Generic Webhook Trigger using the same token as the APK job: `gwt-kerodi-android-apk`.
+- JSONPath parameters: `HEAD_SHA` from `$.after`, `PUSH_REF` from `$.ref`, `repo` from `$.repository.full_name`.
+- Filter text: `$PUSH_REF|$repo|$HEAD_SHA`.
+- Filter expression: `^refs/heads/main\|FlyHighXX/kerodi\|[0-9a-f]{40}$`.
+
+Keep the APK job's existing PR filter, which requires `PR_NUMBER` and `BRANCH`; push events cannot satisfy it and therefore cannot start an APK build. Both jobs can share the same webhook token; the filters select which job runs.
+
+Do **not** configure a Git SCM checkout for this job. The script manages `/root/repos/kerodi` itself. Build step:
+
+```bash
+if [ ! -f /root/repos/kerodi/scripts/deploy-worker.sh ]; then
+  git -C /root/repos/kerodi fetch origin main
+  git -C /root/repos/kerodi checkout main
+  git -C /root/repos/kerodi merge --ff-only origin/main
+fi
+HEAD_SHA="$HEAD_SHA" bash /root/repos/kerodi/scripts/deploy-worker.sh
+```
+
+The bootstrap block is only needed for the first deployment, before the script exists on the host. Later runs take the script from the repository, so updates to the deploy script deploy normally.
+
+The script:
+
+1. Exits immediately when `HEAD_SHA` is already in `~/.kerodi/worker-deployed-sha`, which makes webhook redeliveries harmless.
+2. Refuses to continue if `/root/repos/kerodi` has local changes.
+3. Fetches `origin/main`, verifies `HEAD_SHA`, and fast-forwards the local `main` branch.
+4. Validates the worker, proxy, and shell scripts with `node --check` and `bash -n` before restarting anything.
+5. Restarts only the affected processes: worker/start script changes restart the worker, proxy changes restart the webhook proxy, and watchdog changes restart the watchdog.
+6. Writes `~/.kerodi/worker-manual-restart` before a controlled restart so the future watchdog alerting does not treat the deploy as a crash.
+7. Waits for `GET http://127.0.0.1:8787/health` before recording the new SHA.
+8. Leaves the deployed SHA unchanged on failure, so the next accepted push retries.
+
+The script logs to `~/.kerodi/worker-deploy.log`. It is also safe to run manually without `HEAD_SHA`; in that case it uses the current `origin/main`.
+
 ## Token files and state files
 
 Do not commit these.
@@ -352,6 +403,9 @@ Do not commit these.
 /root/.kerodi/jenkins-webhook-token      Webhook token read by the proxy
 /root/.kerodi/freerider-history.json     Authoritative Freerider history
 /root/.kerodi/freerider-sessions.json    Current Freerider listener sessions
+/root/.kerodi/worker-deployed-sha        Last main commit deployed to the worker
+/root/.kerodi/worker-manual-restart      Marker for controlled restarts
+/root/.kerodi/worker-deploy.log          Worker deploy log
 /root/.kerodi/worker.log                 Worker log
 /root/.kerodi/jenkins-webhook-proxy.log  Proxy log
 /root/.kerodi/jenkins.log                Jenkins log
@@ -400,6 +454,19 @@ curl -fsS http://127.0.0.1:8080/login >/dev/null && echo "Jenkins OK"
 ```
 
 Then send a fresh GitHub ping delivery. A redelivery of an old ping may still contain the old URL and is not a reliable test.
+
+### Worker deploy did not run
+
+Check that the webhook has the `push` event enabled, then inspect the `kerodi-worker-deploy` build log and:
+
+```bash
+tail -n 50 /root/.kerodi/worker-deploy.log
+cat /root/.kerodi/worker-deployed-sha 2>/dev/null || true
+git -C /root/repos/kerodi status --short
+git -C /root/repos/kerodi rev-parse HEAD origin/main
+```
+
+A dirty repository or a `HEAD_SHA` mismatch stops the deploy before any restart. If the SHA file is behind `origin/main`, fix the cause and push to `main` again or run the deploy script manually.
 
 ### Public Jenkins UI appears
 
