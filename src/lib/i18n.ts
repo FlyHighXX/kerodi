@@ -202,6 +202,8 @@ const sv: Record<string, string> = {
   Failure: 'Misslyckades',
   Skipped: 'Hoppad över',
   App: 'App',
+  Host: 'Värd',
+  'Local host': 'Lokal värd',
   Worker: 'Worker',
   'Expo Push': 'Expo Push',
   On: 'På',

@@ -385,6 +385,7 @@ function levelColor(status: TrafficStatus) {
 
 function directionLabel(direction: TrafficDirection, t: Translate, detailed = false) {
   if (direction === 'app') return t('App');
+  if (direction === 'host') return detailed ? t('Local host') : t('Host');
   if (direction === 'worker') return t('Worker');
   if (direction === 'expo') return detailed ? t('Expo Push') : t('Expo');
   return detailed ? 'hertzfreerider.se' : t('Hertz');
