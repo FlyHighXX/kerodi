@@ -19,7 +19,6 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchWorkerTrafficLogs } from '@/lib/freerider-sessions';
 import {
-  formatTrafficDetail,
   formatTrafficTime,
   getLocalTraffic,
   mergeTrafficEntries,
@@ -67,7 +66,7 @@ export default function TrafficLogScreen() {
       setWorkerEntries((previous) => {
         const byId = new Map(previous.map((entry) => [entry.id, entry]));
         for (const entry of fresh) byId.set(entry.id, entry);
-        return [...byId.values()].sort((a, b) => b.at - a.at).slice(-MAX_ENTRIES);
+        return [...byId.values()].sort((a, b) => b.at - a.at).slice(0, MAX_ENTRIES);
       });
       cursorRef.current = Math.max(since, result.latestId);
       setError(null);
@@ -251,7 +250,7 @@ export default function TrafficLogScreen() {
                   <DetailRow label={t('FROM')} value={directionLabel(selected.from, t, true)} />
                   <DetailRow label={t('TO')} value={directionLabel(selected.to, t, true)} />
                   <DetailRow label={t('REQUEST')} value={selected.event} />
-                  <DetailRow label={t('DETAIL')} value={formatTrafficDetail(selected) || '—'} />
+                  <DetailRow label={t('DETAIL')} value={selected.detail || '—'} />
                   <DetailRow
                     label={t('HTTP status')}
                     value={selected.httpStatus ? String(selected.httpStatus) : '—'}
@@ -335,7 +334,7 @@ function TrafficRow({
       <View style={[styles.cell, styles.levelCell, styles.levelValue]}>
         <View style={[styles.levelDot, { backgroundColor: color }]} />
         <ThemedText type="smallBold" themeColor="textSecondary" numberOfLines={1}>
-          {levelLabel(entry.status, t)}
+          {levelLabel(entry.status, t, true)}
         </ThemedText>
       </View>
       <ThemedText
@@ -371,9 +370,9 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function levelLabel(status: TrafficStatus | LevelFilter, t: Translate) {
+function levelLabel(status: TrafficStatus | LevelFilter, t: Translate, short = false) {
   if (status === 'failure') return t('Error');
-  if (status === 'skipped') return t('Skip');
+  if (status === 'skipped') return short ? t('SkipShort') : t('Skip');
   if (status === 'success') return t('Info');
   return t('All');
 }

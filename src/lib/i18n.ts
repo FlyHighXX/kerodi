@@ -182,6 +182,7 @@ const sv: Record<string, string> = {
   Info: 'Info',
   Error: 'Fel',
   Skip: 'Hoppad över',
+  SkipShort: 'Skip',
   TIME: 'TID',
   LEVEL: 'NIVÅ',
   SEND: 'SÄND',
