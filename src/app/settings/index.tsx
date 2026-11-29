@@ -252,7 +252,7 @@ export default function SettingsScreen() {
           </ThemedView>
 
           <Pressable
-            onPress={() => router.push('/traffic-log')}
+            onPress={() => router.push('/settings/traffic-log')}
             style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
             <ThemedText type="smallBold">{t('Traffic log')}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
