@@ -22,6 +22,11 @@ const SESSIONS_FILE = process.env.SESSIONS_FILE ?? './.freerider-sessions.json';
 const HISTORY_FILE = process.env.HISTORY_FILE ?? './.freerider-history.json';
 const CONTROL_HOST = process.env.CONTROL_HOST ?? '0.0.0.0';
 const CONTROL_PORT = Number(process.env.CONTROL_PORT ?? 8787);
+const TRAFFIC_LOG_FILE = process.env.TRAFFIC_LOG_FILE ?? './.freerider-traffic-log.json';
+const TRAFFIC_LOG_LIMIT = Math.min(
+  1000,
+  Math.max(50, Number(process.env.TRAFFIC_LOG_LIMIT) || 500),
+);
 
 let sessionsCache;
 let historyCache;
@@ -33,6 +38,10 @@ let lastProcessedFetchAt = 0;
 let nextFetchAt = 0;
 let consecutiveFailures = 0;
 
+let trafficLog = [];
+let nextTrafficLogId = 1;
+let trafficLogWriteTimer;
+
 function clampSeconds(value) {
   const number = Number(value);
   return Math.min(3600, Math.max(1, Number.isFinite(number) ? Math.round(number) : 10));
@@ -41,6 +50,58 @@ function clampSeconds(value) {
 function clampMinutes(value) {
   const number = Number(value);
   return Math.min(60 * 24, Math.max(1, Number.isFinite(number) ? Math.round(number) : 60));
+}
+
+/** Bounded, sanitized traffic log. Request bodies and push tokens are never stored. */
+function recordTraffic(entry) {
+  const record = {
+    id: nextTrafficLogId++,
+    at: entry.at ?? Date.now(),
+    from: entry.from,
+    to: entry.to,
+    event: entry.event,
+    status: entry.status ?? 'success',
+    detail: entry.detail || undefined,
+    requestId: entry.requestId || undefined,
+    durationMs: entry.durationMs ?? undefined,
+    httpStatus: entry.httpStatus ?? undefined,
+  };
+  trafficLog.push(record);
+  if (trafficLog.length > TRAFFIC_LOG_LIMIT) {
+    trafficLog.splice(0, trafficLog.length - TRAFFIC_LOG_LIMIT);
+  }
+  scheduleTrafficLogWrite();
+  return record;
+}
+
+function scheduleTrafficLogWrite() {
+  if (trafficLogWriteTimer) return;
+  trafficLogWriteTimer = setTimeout(async () => {
+    trafficLogWriteTimer = undefined;
+    try {
+      await writeFile(TRAFFIC_LOG_FILE, JSON.stringify(trafficLog));
+    } catch (error) {
+      console.error(`Traffic log write failed: ${error instanceof Error ? error.message : error}`);
+    }
+  }, 250);
+}
+
+async function loadTrafficLog() {
+  try {
+    const parsed = JSON.parse(await readFile(TRAFFIC_LOG_FILE, 'utf8'));
+    if (!Array.isArray(parsed)) return;
+    trafficLog = parsed
+      .filter(
+        (entry) =>
+          entry &&
+          Number.isFinite(entry.id) &&
+          Number.isFinite(entry.at) &&
+          typeof entry.event === 'string',
+      )
+      .slice(-TRAFFIC_LOG_LIMIT);
+    nextTrafficLogId =
+      trafficLog.reduce((max, entry) => Math.max(max, entry.id), 0) + 1;
+  } catch {}
 }
 
 function foldText(value) {
@@ -92,6 +153,7 @@ function buildRouteUrl() {
 async function fetchRoutes() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15 * 1000);
+  const startedAt = Date.now();
   try {
     const response = await fetch(API_URL, {
       headers: { Accept: 'application/json' },
@@ -104,7 +166,28 @@ async function fetchRoutes() {
       if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter;
       throw error;
     }
-    return normalizeRoutes(await response.json());
+    const routes = normalizeRoutes(await response.json());
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'GET /api/transport-routes/',
+      status: 'success',
+      detail: `${response.status} · ${routes.length} routes`,
+      httpStatus: response.status,
+      durationMs: Date.now() - startedAt,
+    });
+    return routes;
+  } catch (error) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'GET /api/transport-routes/',
+      status: 'failure',
+      detail: error instanceof Error ? error.message : 'Feed request failed',
+      httpStatus: error?.status,
+      durationMs: Date.now() - startedAt,
+    });
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
@@ -146,9 +229,23 @@ function feedNextAllowedAt() {
  */
 async function ensureFreshRoutes() {
   if (Date.now() < nextFetchAt) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'Feed fetch skipped',
+      status: 'skipped',
+      detail: `Backoff until ${new Date(nextFetchAt).toLocaleTimeString()}`,
+    });
     return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
   }
   if (lastFetchAt && Date.now() - lastFetchAt < ROUTE_REFRESH_SECONDS * 1000) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'Feed fetch skipped',
+      status: 'skipped',
+      detail: `${ROUTE_REFRESH_SECONDS}s throttle`,
+    });
     return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
   }
 
@@ -492,12 +589,30 @@ function addToGroup(grouped, token, route) {
 async function sendGroups(grouped, kind) {
   for (const [token, routeMap] of grouped) {
     const matches = [...routeMap.values()];
+    const startedAt = Date.now();
     try {
       await sendPush(token, matches, kind);
       const suffix = kind === 'available-again' ? ' available again' : ' new';
       console.log(`Sent alert for ${matches.length}${suffix} route(s).`);
+      recordTraffic({
+        from: 'worker',
+        to: 'expo',
+        event: `Push ${kind}`,
+        status: 'success',
+        detail: `${matches.length} route(s)`,
+        durationMs: Date.now() - startedAt,
+      });
     } catch (error) {
-      console.error(`Push failed: ${error instanceof Error ? error.message : error}`);
+      const message = error instanceof Error ? error.message : 'Push failed';
+      console.error(`Push failed: ${message}`);
+      recordTraffic({
+        from: 'worker',
+        to: 'expo',
+        event: `Push ${kind}`,
+        status: 'failure',
+        detail: message,
+        durationMs: Date.now() - startedAt,
+      });
     }
   }
 }
@@ -600,12 +715,44 @@ function sendJson(response, status, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id',
   });
   response.end(body);
 }
 
+function requestIdFor(request) {
+  const header = request.headers['x-kerodi-request-id'];
+  return typeof header === 'string' && header.length > 0
+    ? header.slice(0, 64)
+    : randomUUID().slice(0, 12);
+}
+
 const server = createServer(async (request, response) => {
+  const startedAt = Date.now();
+  const requestId = requestIdFor(request);
+  let urlPath = '/';
+  let httpStatus = 200;
+  let logDetail = '';
+  let logFailure = false;
+  const originalWriteHead = response.writeHead.bind(response);
+  response.writeHead = (status, ...args) => {
+    httpStatus = status;
+    return originalWriteHead(status, ...args);
+  };
+  response.once('finish', () => {
+    if (urlPath === '/logs') return;
+    recordTraffic({
+      from: 'app',
+      to: 'worker',
+      event: `${request.method} ${urlPath}`,
+      status: logFailure || httpStatus >= 400 ? 'failure' : 'success',
+      detail: logDetail || `${httpStatus}`,
+      requestId,
+      durationMs: Date.now() - startedAt,
+      httpStatus,
+    });
+  });
+
   try {
     if (request.method === 'OPTIONS') {
       sendJson(response, 204, {});
@@ -613,10 +760,13 @@ const server = createServer(async (request, response) => {
     }
 
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+    urlPath = url.pathname;
     const body = request.method === 'POST' ? await readBody(request) : {};
 
     if (request.method === 'GET' && url.pathname === '/health') {
-      sendJson(response, 200, { ok: true, sessions: (await readSessions()).length });
+      const sessionCount = (await readSessions()).length;
+      logDetail = `${sessionCount} session(s)`;
+      sendJson(response, 200, { ok: true, sessions: sessionCount });
       return;
     }
 
@@ -625,7 +775,19 @@ const server = createServer(async (request, response) => {
       const history = Object.values(await readHistory()).filter(
         (record) => (record.updatedAt ?? 0) >= since,
       );
+      logDetail = `${history.length} record(s) since ${since}`;
       sendJson(response, 200, { history });
+      return;
+    }
+
+    // Realtime log view. This endpoint is intentionally not itself logged on
+    // the worker to avoid a feedback loop; the app records its own read.
+    if (request.method === 'GET' && url.pathname === '/logs') {
+      const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+      const logs = trafficLog.filter((entry) => entry.id > since).slice(-limit);
+      const latestId = trafficLog.length ? trafficLog[trafficLog.length - 1].id : since;
+      sendJson(response, 200, { logs, latestId, serverTime: Date.now() });
       return;
     }
 
@@ -637,6 +799,7 @@ const server = createServer(async (request, response) => {
         lastFetchAt === 0
           ? await ensureFreshRoutes()
           : { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+      logDetail = `${feed.routes.length} route(s) · fetched=${feed.refreshed ? 'yes' : 'no'}`;
       sendJson(response, 200, {
         routes: feed.routes,
         fetchedAt: feed.fetchedAt,
@@ -653,6 +816,7 @@ const server = createServer(async (request, response) => {
       const feed = await ensureFreshRoutes();
       if (feed.refreshed) lastProcessedFetchAt = 0;
       await pollOnce();
+      logDetail = `${feed.routes.length} route(s) · fetched=${feed.refreshed ? 'yes' : 'no'}`;
       sendJson(response, 200, {
         ok: true,
         routes: feed.routes,
@@ -673,12 +837,14 @@ const server = createServer(async (request, response) => {
 
     if (request.method === 'POST' && url.pathname === '/start') {
       const session = await startSession(body);
+      logDetail = `session ${session.id.slice(0, 8)} · ${session.durationMinutes}m`;
       sendJson(response, 200, { session });
       return;
     }
 
     if (request.method === 'POST' && url.pathname === '/stop') {
       await stopSession(body);
+      logDetail = `session ${String(body.id ?? '').slice(0, 8)}`;
       sendJson(response, 200, { ok: true });
       return;
     }
@@ -689,13 +855,17 @@ const server = createServer(async (request, response) => {
       const history = Object.values(await readHistory()).filter(
         (record) => (record.updatedAt ?? 0) > since,
       );
-      sendJson(response, 200, { sessions: await listSessions(token), history });
+      const sessions = await listSessions(token);
+      logDetail = `${sessions.length} session(s) · ${history.length} record(s)`;
+      sendJson(response, 200, { sessions, history });
       return;
     }
 
     sendJson(response, 404, { error: 'Not found' });
   } catch (error) {
-    sendJson(response, 400, { error: error instanceof Error ? error.message : 'Invalid request' });
+    logFailure = true;
+    logDetail = error instanceof Error ? error.message : 'Invalid request';
+    sendJson(response, 400, { error: logDetail });
   }
 });
 
@@ -709,11 +879,14 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
+await loadTrafficLog();
+
 server.listen(CONTROL_PORT, CONTROL_HOST, () => {
   console.log(
     `Freerider session worker listening on http://${CONTROL_HOST}:${CONTROL_PORT} ` +
       `(poll default=${DEFAULT_POLL_SECONDS}s, refresh throttle=${ROUTE_REFRESH_SECONDS}s, ` +
-      `max backoff=${MAX_BACKOFF_SECONDS}s, sessions=${SESSIONS_FILE}, history=${HISTORY_FILE})`,
+      `max backoff=${MAX_BACKOFF_SECONDS}s, sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, ` +
+      `traffic log=${TRAFFIC_LOG_FILE})`,
   );
 });
 

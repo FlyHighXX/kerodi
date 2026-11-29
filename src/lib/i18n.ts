@@ -165,6 +165,22 @@ const sv: Record<string, string> = {
   'No worker URL saved yet.': 'Ingen worker-URL sparad ännu.',
   Test: 'Testa',
   Reset: 'Återställ',
+  'Traffic log': 'Trafiklogg',
+  'See live requests between the app, worker and hertzfreerider.se.':
+    'Se live-förfrågningar mellan appen, workern och hertzfreerider.se.',
+  'Open traffic log': 'Öppna trafikloggen',
+  'Live app → worker → hertzfreerider traffic. Updates while this screen is open.':
+    'Live-trafik app → worker → hertzfreerider. Uppdateras medan den här skärmen är öppen.',
+  Live: 'Live',
+  'Could not load the traffic log.': 'Kunde inte ladda trafikloggen.',
+  'No traffic recorded yet. Open the Freerider tab or test the worker to generate events.':
+    'Ingen trafik registrerad ännu. Öppna fliken Freerider eller testa workern för att skapa händelser.',
+  Success: 'Lyckades',
+  Failure: 'Misslyckades',
+  Skipped: 'Hoppad över',
+  App: 'App',
+  Worker: 'Worker',
+  'Expo Push': 'Expo Push',
   On: 'På',
   Off: 'Av',
   'Show fewer': 'Visa färre',

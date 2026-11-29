@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -249,6 +250,16 @@ export default function SettingsScreen() {
               </ThemedText>
             ) : null}
           </ThemedView>
+
+          <Pressable
+            onPress={() => router.push('/traffic-log')}
+            style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+            <ThemedText type="smallBold">{t('Traffic log')}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {t('See live requests between the app, worker and hertzfreerider.se.')}
+            </ThemedText>
+            <ThemedText type="link">{t('Open traffic log')}</ThemedText>
+          </Pressable>
         </ScrollView>
       </SafeAreaView>
     </ThemedView>

@@ -1,3 +1,4 @@
+import { recordLocalTraffic } from '@/lib/freerider-traffic-log';
 import { deviceLocale, translate } from '@/lib/i18n';
 
 /**
@@ -119,52 +120,94 @@ export function matchesLocationQuery(
 }
 
 export async function fetchFreeriderRoutes(signal?: AbortSignal): Promise<RouteOffer[]> {
-  const response = await fetch(FREERIDER_API_URL, {
-    headers: { Accept: 'application/json' },
-    signal,
-  });
+  const startedAt = Date.now();
+  let status: 'success' | 'failure' = 'success';
+  let detail = '';
+  try {
+    const response = await fetch(FREERIDER_API_URL, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
 
-  if (!response.ok) {
-    throw new Error(
-      translate('hertzfreerider.se returned {{status}}', { status: response.status }),
-    );
+    if (!response.ok) {
+      throw new Error(
+        translate('hertzfreerider.se returned {{status}}', { status: response.status }),
+      );
+    }
+
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) {
+      throw new Error(translate('Unexpected response from hertzfreerider.se'));
+    }
+
+    const routes = normalizeRoutes(payload as FreerideRouteGroup[]);
+    detail = `${response.status} · ${routes.length} routes`;
+    return routes;
+  } catch (error) {
+    status = 'failure';
+    detail = error instanceof Error ? error.message : translate('Could not load routes.');
+    throw error;
+  } finally {
+    recordLocalTraffic({
+      from: 'app',
+      to: 'hertzfreerider',
+      event: 'GET /api/transport-routes/',
+      status,
+      detail,
+      durationMs: Date.now() - startedAt,
+    });
   }
-
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) {
-    throw new Error(translate('Unexpected response from hertzfreerider.se'));
-  }
-
-  return normalizeRoutes(payload as FreerideRouteGroup[]);
 }
 
 /** The full store list from the site's own locations endpoint. */
 export async function fetchFreeriderLocations(signal?: AbortSignal): Promise<FreerideLocation[]> {
-  const response = await fetch(FREERIDER_LOCATIONS_URL, {
-    headers: { Accept: 'application/json' },
-    signal,
-  });
+  const startedAt = Date.now();
+  let status: 'success' | 'failure' = 'success';
+  let detail = '';
+  try {
+    const response = await fetch(FREERIDER_LOCATIONS_URL, {
+      headers: { Accept: 'application/json' },
+      signal,
+    });
 
-  if (!response.ok) {
-    throw new Error(
-      translate('hertzfreerider.se returned {{status}} for locations', {
-        status: response.status,
-      }),
+    if (!response.ok) {
+      throw new Error(
+        translate('hertzfreerider.se returned {{status}} for locations', {
+          status: response.status,
+        }),
+      );
+    }
+
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) {
+      throw new Error(translate('Unexpected locations response from hertzfreerider.se'));
+    }
+
+    const byName = new Map<string, FreerideLocation>();
+    for (const item of payload as FreerideLocation[]) {
+      if (!item?.name || !item.tracCode) continue;
+      if (!byName.has(item.name)) byName.set(item.name, item);
+    }
+
+    const locations = [...byName.values()].sort((a, b) =>
+      swedishCollator.compare(a.name, b.name),
     );
+    detail = `${response.status} · ${locations.length} stores`;
+    return locations;
+  } catch (error) {
+    status = 'failure';
+    detail = error instanceof Error ? error.message : translate('Could not load stores…');
+    throw error;
+  } finally {
+    recordLocalTraffic({
+      from: 'app',
+      to: 'hertzfreerider',
+      event: 'GET /api/locations/',
+      status,
+      detail,
+      durationMs: Date.now() - startedAt,
+    });
   }
-
-  const payload: unknown = await response.json();
-  if (!Array.isArray(payload)) {
-    throw new Error(translate('Unexpected locations response from hertzfreerider.se'));
-  }
-
-  const byName = new Map<string, FreerideLocation>();
-  for (const item of payload as FreerideLocation[]) {
-    if (!item?.name || !item.tracCode) continue;
-    if (!byName.has(item.name)) byName.set(item.name, item);
-  }
-
-  return [...byName.values()].sort((a, b) => swedishCollator.compare(a.name, b.name));
 }
 
 /** Swedish-alphabetical by pickup location, then return location. */

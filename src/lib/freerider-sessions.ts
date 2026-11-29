@@ -2,6 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { RouteOffer } from '@/lib/freerider';
 import { historyRecords, type RouteHistoryRecord } from '@/lib/freerider-history';
+import {
+  recordLocalTraffic,
+  type WorkerTrafficEntry,
+} from '@/lib/freerider-traffic-log';
 import { readWorkerUrl } from '@/lib/freerider-worker-url';
 import { translate } from '@/lib/i18n';
 
@@ -32,53 +36,113 @@ type StartInput = {
   excludeCountry?: string;
 };
 
-export async function checkWorkerHealth() {
-  const endpoint = await readWorkerUrl();
-  if (!endpoint) return false;
+type WorkerFetchOptions = {
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
+
+function makeRequestId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function describeWorkerPayload(path: string, payload: unknown) {
+  if (!payload || typeof payload !== 'object') return '';
+  const data = payload as Record<string, unknown>;
+  if (path === '/health') return `${Number(data.sessions) || 0} session(s)`;
+  if (Array.isArray(data.routes)) {
+    return `${data.routes.length} route(s) · fetched=${data.refreshed ? 'yes' : 'no'}`;
+  }
+  if (Array.isArray(data.logs)) {
+    return `${data.logs.length} log(s) · through ${data.latestId ?? 0}`;
+  }
+  if (Array.isArray(data.sessions)) return `${data.sessions.length} session(s)`;
+  if (Array.isArray(data.history)) return `${data.history.length} record(s)`;
+  if (data.session) return 'session active';
+  return '';
+}
+
+/** Every app → worker call is recorded locally, even when the worker is offline. */
+async function workerFetch<T>(path: string, options?: WorkerFetchOptions) {
+  const method = options?.method ?? 'GET';
+  const requestId = makeRequestId();
+  const startedAt = Date.now();
+  let status: 'success' | 'failure' = 'success';
+  let detail = '';
+  let httpStatus: number | undefined;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  if (options?.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+  const timeout = options?.timeoutMs
+    ? setTimeout(() => controller.abort(), options.timeoutMs)
+    : undefined;
+
   try {
-    const response = await fetch(`${endpoint}/health`, { signal: controller.signal });
+    const endpoint = await readWorkerUrl();
+    if (!endpoint) throw new Error(translate('Set the worker URL in Settings first.'));
+
+    const response = await fetch(`${endpoint}${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(options?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        'X-Kerodi-Request-Id': requestId,
+      },
+      ...(options?.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      signal: controller.signal,
+    });
+    httpStatus = response.status;
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.error) {
+      throw new Error(
+        payload.error || translate('Worker returned {{status}}', { status: response.status }),
+      );
+    }
+    detail = describeWorkerPayload(path, payload) || `${response.status}`;
+    return { response, payload: payload as T };
+  } catch (cause) {
+    status = 'failure';
+    detail =
+      controller.signal.aborted && !options?.signal?.aborted
+        ? translate('The request timed out. Check your connection and try again.')
+        : cause instanceof Error
+          ? cause.message
+          : translate('Could not reach the worker.');
+    throw cause;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    recordLocalTraffic({
+      from: 'app',
+      to: 'worker',
+      event: `${method} ${path.split('?')[0]}`,
+      status,
+      detail,
+      requestId,
+      durationMs: Date.now() - startedAt,
+      httpStatus,
+    });
+  }
+}
+
+export async function checkWorkerHealth() {
+  try {
+    const { response } = await workerFetch('/health', { timeoutMs: 5000 });
     return response.ok;
   } catch {
     return false;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const endpoint = await readWorkerUrl();
-  if (!endpoint) throw new Error(translate('Set the worker URL in Settings first.'));
-
-  const response = await fetch(`${endpoint}${path}`, { signal });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.error) {
-    throw new Error(
-      payload.error || translate('Worker returned {{status}}', { status: response.status }),
-    );
-  }
-  return payload as T;
+  return (await workerFetch<T>(path, { signal })).payload;
 }
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const endpoint = await readWorkerUrl();
-  if (!endpoint) throw new Error(translate('Set the worker URL in Settings first.'));
-
-  const response = await fetch(`${endpoint}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.error) {
-    throw new Error(
-      payload.error || translate('Worker returned {{status}}', { status: response.status }),
-    );
-  }
-  return payload as T;
+  return (await workerFetch<T>(path, { method: 'POST', body, signal })).payload;
 }
 
 type WorkerRoutesPayload = {
@@ -137,24 +201,30 @@ export async function fetchWorkerRouteHistory(
   since = 0,
   signal?: AbortSignal,
 ): Promise<RouteHistoryRecord[]> {
-  const endpoint = await readWorkerUrl();
-  if (!endpoint) return [];
-
+  if (!(await readWorkerUrl())) return [];
   const query = since > 0 ? `?since=${Math.floor(since)}` : '';
-  const response = await fetch(`${endpoint}/history${query}`, { signal });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.error) {
-    throw new Error(
-      payload.error || translate('Worker returned {{status}}', { status: response.status }),
-    );
-  }
-
+  const payload = await get<{ history?: unknown }>(`/history${query}`, signal);
   const records = Array.isArray(payload.history)
     ? payload.history.filter(
         (record: RouteHistoryRecord) => record && typeof record.id === 'number',
       )
     : [];
   return historyRecords(records);
+}
+
+/** Realtime worker + Hertz traffic events for the Settings log view. */
+export async function fetchWorkerTrafficLogs(since = 0, signal?: AbortSignal) {
+  const query = since > 0 ? `?since=${Math.floor(since)}` : '';
+  const payload = await get<{
+    logs?: WorkerTrafficEntry[];
+    latestId?: number;
+    serverTime?: number;
+  }>(`/logs${query}`, signal);
+  return {
+    logs: Array.isArray(payload.logs) ? payload.logs : [],
+    latestId: Number(payload.latestId) || 0,
+    serverTime: Number(payload.serverTime) || Date.now(),
+  };
 }
 
 async function readCachedSessions(): Promise<FreeriderSession[]> {
