@@ -9,11 +9,8 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useFreeriderFilters } from '@/hooks/use-freerider-filters';
 import { useFreeriderViewSettings } from '@/hooks/use-freerider-view-settings';
-import {
-  fetchFreeriderLocations,
-  matchesLocationQuery,
-  type FreerideLocation,
-} from '@/lib/freerider';
+import { matchesLocationQuery, type FreerideLocation } from '@/lib/freerider';
+import { loadFreeriderLocations } from '@/lib/freerider-locations';
 import { checkWorkerHealth } from '@/lib/freerider-sessions';
 import {
   defaultWorkerUrl,
@@ -46,9 +43,9 @@ export default function SettingsScreen() {
 
   useEffect(() => {
     let active = true;
-    fetchFreeriderLocations()
-      .then((result) => {
-        if (active) setLocations(result);
+    loadFreeriderLocations()
+      .then(({ locations: list }) => {
+        if (active) setLocations(list);
       })
       .catch(() => {});
     return () => {

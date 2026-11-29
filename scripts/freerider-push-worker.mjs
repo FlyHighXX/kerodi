@@ -13,10 +13,16 @@ import { createServer } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 
 const API_URL = 'https://hertzfreerider.se/api/transport-routes/';
+const LOCATIONS_URL = 'https://hertzfreerider.se/api/locations/';
 const SITE_URL = 'https://hertzfreerider.se/';
 const EXPO_PUSH_URL = process.env.EXPO_PUSH_URL ?? 'https://api.expo.dev/v2/push/send';
 const DEFAULT_POLL_SECONDS = clampSeconds(process.env.POLL_SECONDS ?? 60);
 const ROUTE_REFRESH_SECONDS = clampSeconds(process.env.ROUTE_REFRESH_SECONDS ?? DEFAULT_POLL_SECONDS);
+const DEFAULT_LOCATIONS_REFRESH_SECONDS = 7 * 24 * 60 * 60;
+const LOCATIONS_REFRESH_SECONDS = clampLongSeconds(
+  process.env.LOCATIONS_REFRESH_SECONDS ?? DEFAULT_LOCATIONS_REFRESH_SECONDS,
+  DEFAULT_LOCATIONS_REFRESH_SECONDS,
+);
 const MAX_BACKOFF_SECONDS = clampSeconds(process.env.MAX_BACKOFF_SECONDS ?? 600);
 const SESSIONS_FILE = process.env.SESSIONS_FILE ?? './.freerider-sessions.json';
 const HISTORY_FILE = process.env.HISTORY_FILE ?? './.freerider-history.json';
@@ -38,6 +44,12 @@ let lastProcessedFetchAt = 0;
 let nextFetchAt = 0;
 let consecutiveFailures = 0;
 
+let latestLocations = [];
+let lastLocationsFetchAt = 0;
+let nextLocationsFetchAt = 0;
+let consecutiveLocationFailures = 0;
+const LOCATION_COLLATOR = new Intl.Collator('sv-SE', { sensitivity: 'accent', usage: 'sort' });
+
 let trafficLog = [];
 let nextTrafficLogId = 1;
 let trafficLogWriteTimer;
@@ -45,6 +57,13 @@ let trafficLogWriteTimer;
 function clampSeconds(value) {
   const number = Number(value);
   return Math.min(3600, Math.max(1, Number.isFinite(number) ? Math.round(number) : 10));
+}
+
+/** Longer TTLs such as the rarely changing store list (60s…30 days). */
+function clampLongSeconds(value, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return fallback;
+  return Math.min(30 * 24 * 60 * 60, Math.max(60, Math.round(number)));
 }
 
 function clampMinutes(value) {
@@ -193,6 +212,67 @@ async function fetchRoutes() {
   }
 }
 
+async function fetchLocations() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15 * 1000);
+  const startedAt = Date.now();
+  try {
+    const response = await fetch(LOCATIONS_URL, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const error = new Error(`Locations returned ${response.status}`);
+      error.status = response.status;
+      const retryAfter = Number(response.headers.get('retry-after'));
+      if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter;
+      throw error;
+    }
+    const payload = await response.json();
+    if (!Array.isArray(payload)) throw new Error('Locations response was not a list');
+
+    const byName = new Map();
+    for (const item of payload) {
+      if (!item?.name || !item.tracCode) continue;
+      const name = String(item.name);
+      if (!byName.has(name)) {
+        byName.set(name, {
+          name,
+          tracCode: String(item.tracCode),
+          country: String(item.country ?? ''),
+          city: item.city ? String(item.city) : null,
+        });
+      }
+    }
+    const locations = [...byName.values()].sort((a, b) =>
+      LOCATION_COLLATOR.compare(a.name, b.name),
+    );
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'GET /api/locations/',
+      status: 'success',
+      detail: `${response.status} · ${locations.length} stores`,
+      httpStatus: response.status,
+      durationMs: Date.now() - startedAt,
+    });
+    return locations;
+  } catch (error) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'GET /api/locations/',
+      status: 'failure',
+      detail: error instanceof Error ? error.message : 'Locations request failed',
+      httpStatus: error?.status,
+      durationMs: Date.now() - startedAt,
+    });
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function jitterSeconds(seconds) {
   if (seconds <= 2) return seconds;
   return Math.max(2, seconds * (0.9 + Math.random() * 0.2));
@@ -259,6 +339,80 @@ async function ensureFreshRoutes() {
   } catch (error) {
     handleFeedFailure(error);
     return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+  }
+}
+
+/** Earliest epoch ms when another real locations fetch is allowed. */
+function locationsNextAllowedAt() {
+  // During failure backoff that is the next chance to retry; otherwise the
+  // long normal TTL controls. Using max() here would hide short retries.
+  if (Date.now() < nextLocationsFetchAt) return nextLocationsFetchAt;
+  return lastLocationsFetchAt
+    ? lastLocationsFetchAt + LOCATIONS_REFRESH_SECONDS * 1000
+    : 0;
+}
+
+/** The store list changes rarely, so all devices share one long-lived copy. */
+async function ensureFreshLocations() {
+  if (Date.now() < nextLocationsFetchAt) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'Locations fetch skipped',
+      status: 'skipped',
+      detail: `Backoff until ${new Date(nextLocationsFetchAt).toLocaleTimeString()}`,
+    });
+    return {
+      locations: latestLocations,
+      fetchedAt: lastLocationsFetchAt,
+      refreshed: false,
+    };
+  }
+  if (
+    lastLocationsFetchAt &&
+    Date.now() - lastLocationsFetchAt < LOCATIONS_REFRESH_SECONDS * 1000
+  ) {
+    recordTraffic({
+      from: 'worker',
+      to: 'hertzfreerider',
+      event: 'Locations fetch skipped',
+      status: 'skipped',
+      detail: `${LOCATIONS_REFRESH_SECONDS}s throttle`,
+    });
+    return {
+      locations: latestLocations,
+      fetchedAt: lastLocationsFetchAt,
+      refreshed: false,
+    };
+  }
+
+  try {
+    const locations = await fetchLocations();
+    latestLocations = locations;
+    lastLocationsFetchAt = Date.now();
+    consecutiveLocationFailures = 0;
+    nextLocationsFetchAt = 0;
+    return { locations, fetchedAt: lastLocationsFetchAt, refreshed: true };
+  } catch (error) {
+    consecutiveLocationFailures += 1;
+    const retryAfter = Number(error?.retryAfter);
+    const exponential = Math.min(
+      MAX_BACKOFF_SECONDS,
+      30 * 2 ** Math.min(consecutiveLocationFailures - 1, 5),
+    );
+    const delay = Math.max(
+      60,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : exponential,
+    );
+    nextLocationsFetchAt = Date.now() + delay * 1000;
+    console.error(
+      `Locations fetch failed: ${error instanceof Error ? error.message : error}; backing off ${delay}s`,
+    );
+    return {
+      locations: latestLocations,
+      fetchedAt: lastLocationsFetchAt,
+      refreshed: false,
+    };
   }
 }
 
@@ -810,6 +964,21 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    // Worker-owned store list. Devices cache this for seven days, so even with
+    // many users hertzfreerider sees at most one fetch per locations TTL.
+    if (request.method === 'GET' && url.pathname === '/locations') {
+      const result = await ensureFreshLocations();
+      logDetail = `${result.locations.length} location(s) · fetched=${result.refreshed ? 'yes' : 'no'}`;
+      sendJson(response, 200, {
+        locations: result.locations,
+        fetchedAt: result.fetchedAt,
+        refreshed: result.refreshed,
+        nextAllowedAt: locationsNextAllowedAt() || 0,
+        backedOffUntil: nextLocationsFetchAt || 0,
+      });
+      return;
+    }
+
     // Manual pull-to-refresh from the app. Shares the same fetch throttle and
     // forces alert processing when a new fetch actually happened.
     if (request.method === 'POST' && url.pathname === '/poll-now') {
@@ -885,8 +1054,8 @@ server.listen(CONTROL_PORT, CONTROL_HOST, () => {
   console.log(
     `Freerider session worker listening on http://${CONTROL_HOST}:${CONTROL_PORT} ` +
       `(poll default=${DEFAULT_POLL_SECONDS}s, refresh throttle=${ROUTE_REFRESH_SECONDS}s, ` +
-      `max backoff=${MAX_BACKOFF_SECONDS}s, sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, ` +
-      `traffic log=${TRAFFIC_LOG_FILE})`,
+      `locations TTL=${LOCATIONS_REFRESH_SECONDS}s, max backoff=${MAX_BACKOFF_SECONDS}s, ` +
+      `sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, traffic log=${TRAFFIC_LOG_FILE})`,
   );
 });
 

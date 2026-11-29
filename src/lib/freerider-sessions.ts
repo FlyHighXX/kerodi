@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { RouteOffer } from '@/lib/freerider';
+import type { FreerideLocation, RouteOffer } from '@/lib/freerider';
 import { historyRecords, type RouteHistoryRecord } from '@/lib/freerider-history';
 import {
   recordLocalTraffic,
@@ -53,6 +53,9 @@ function describeWorkerPayload(path: string, payload: unknown) {
   if (path === '/health') return `${Number(data.sessions) || 0} session(s)`;
   if (Array.isArray(data.routes)) {
     return `${data.routes.length} route(s) · fetched=${data.refreshed ? 'yes' : 'no'}`;
+  }
+  if (Array.isArray(data.locations)) {
+    return `${data.locations.length} location(s) · fetched=${data.refreshed ? 'yes' : 'no'}`;
   }
   if (Array.isArray(data.logs)) {
     return `${data.logs.length} log(s) · through ${data.latestId ?? 0}`;
@@ -191,6 +194,52 @@ export async function fetchWorkerRoutes(options?: {
   const nextAllowedAt = Number(payload.nextAllowedAt);
   return {
     routes: routes.sort((a, b) => a.availableAt.localeCompare(b.availableAt)),
+    fetchedAt: Number.isFinite(fetchedAt) && fetchedAt > 0 ? fetchedAt : null,
+    nextAllowedAt: Number.isFinite(nextAllowedAt) && nextAllowedAt > 0 ? nextAllowedAt : null,
+  };
+}
+
+type WorkerLocationsPayload = {
+  locations?: unknown;
+  fetchedAt?: unknown;
+  nextAllowedAt?: unknown;
+};
+
+export type WorkerLocationsResult = {
+  locations: FreerideLocation[];
+  /** Timestamp of the worker's last real hertzfreerider locations fetch. */
+  fetchedAt: number | null;
+  /** Earliest epoch ms when the worker will allow another real fetch. */
+  nextAllowedAt: number | null;
+};
+
+function isFreerideLocation(value: unknown): value is FreerideLocation {
+  if (!value || typeof value !== 'object') return false;
+  const location = value as Partial<FreerideLocation>;
+  return typeof location.name === 'string' && typeof location.tracCode === 'string';
+}
+
+/**
+ * Read the worker-owned store list. Devices keep a seven-day local copy, so
+ * this normally returns the cached list without any hertzfreerider request.
+ */
+export async function fetchWorkerLocations(): Promise<WorkerLocationsResult> {
+  const { payload } = await workerFetch<WorkerLocationsPayload>('/locations', {
+    timeoutMs: 10000,
+  });
+
+  const locations = Array.isArray(payload.locations)
+    ? payload.locations.filter(isFreerideLocation).map((location) => ({
+        name: location.name,
+        tracCode: location.tracCode,
+        country: typeof location.country === 'string' ? location.country : '',
+        city: typeof location.city === 'string' ? location.city : null,
+      }))
+    : [];
+  const fetchedAt = Number(payload.fetchedAt);
+  const nextAllowedAt = Number(payload.nextAllowedAt);
+  return {
+    locations,
     fetchedAt: Number.isFinite(fetchedAt) && fetchedAt > 0 ? fetchedAt : null,
     nextAllowedAt: Number.isFinite(nextAllowedAt) && nextAllowedAt > 0 ? nextAllowedAt : null,
   };
