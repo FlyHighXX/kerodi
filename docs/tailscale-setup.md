@@ -192,9 +192,11 @@ Keep the Jenkins UI restricted to the admin rule in the ACL; if you want HTTPS
 for the UI, put a reverse proxy with a certificate in front of it rather than
 publishing port 8080.
 
-For the current deployment, GitHub PR webhooks reach Jenkins through a
-webhook-only proxy on `127.0.0.1:8788`, which is the only service published
-through Tailscale Funnel. The Jenkins UI and API stay private. See the
+For the current deployment, GitHub PR and `main` push webhooks reach Jenkins
+through a webhook-only proxy on `127.0.0.1:8788`, which is the only service
+published through Tailscale Funnel. The Jenkins UI and API stay private. The
+push webhook drives `kerodi-worker-deploy`, which updates and restarts the
+worker when `main` changes. See the
 [always-on host runbook](operations/README.md) for startup, verification, and
 recovery steps.
 
@@ -207,7 +209,8 @@ recovery steps.
 - [ ] `curl .../health` on the worker returns OK from an admin device.
 - [ ] Settings → Worker connection → **Test** succeeds in the app.
 - [ ] Jenkins shows `kerodi-android-build` as online.
-- [ ] Merging a PR into `main` still produces an APK.
+- [ ] Opening or updating a PR still produces an APK.
+- [ ] Merging a PR into `main` updates the worker and `/health` still returns OK.
 
 ## 7. Notes and troubleshooting
 
