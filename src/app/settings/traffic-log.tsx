@@ -49,6 +49,7 @@ export default function TrafficLogScreen() {
   const followRef = useRef(true);
   const atBottomRef = useRef(false);
   const programmaticScrollUntilRef = useRef(0);
+  const hideLogReadsRef = useRef(true);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -59,10 +60,20 @@ export default function TrafficLogScreen() {
   const [isAtBottom, setIsAtBottom] = useState(false);
   const [selected, setSelected] = useState<TrafficLogEntry | null>(null);
 
-  useEffect(() => subscribeLocalTraffic(() => setLocalVersion((value) => value + 1)), []);
+  useEffect(
+    () =>
+      subscribeLocalTraffic((entry) => {
+        if (hideLogReadsRef.current && entry.event === 'GET /logs') return;
+        setLocalVersion((value) => value + 1);
+      }),
+    [],
+  );
   useEffect(() => {
     followRef.current = follow;
   }, [follow]);
+  useEffect(() => {
+    hideLogReadsRef.current = hideLogReads;
+  }, [hideLogReads]);
 
   const poll = useCallback(async (isActive: () => boolean) => {
     try {
@@ -70,12 +81,16 @@ export default function TrafficLogScreen() {
       const result = await fetchWorkerTrafficLogs(since);
       if (!isActive()) return;
       const fresh = result.logs.filter((entry) => entry.id > since);
+      cursorRef.current = Math.max(since, result.latestId);
+      if (fresh.length === 0) {
+        setError(null);
+        return;
+      }
       setWorkerEntries((previous) => {
         const byId = new Map(previous.map((entry) => [entry.id, entry]));
         for (const entry of fresh) byId.set(entry.id, entry);
         return [...byId.values()].sort((a, b) => b.at - a.at).slice(0, MAX_ENTRIES);
       });
-      cursorRef.current = Math.max(since, result.latestId);
       setError(null);
     } catch {
       if (isActive()) setError(t('Could not load the traffic log.'));
@@ -129,10 +144,14 @@ export default function TrafficLogScreen() {
     // Ignore scroll events caused by this programmatic jump so they cannot be
     // mistaken for the user scrolling away from the tail.
     programmaticScrollUntilRef.current = Date.now() + 500;
-    atBottomRef.current = true;
-    setIsAtBottom(true);
-    followRef.current = true;
-    setFollow(true);
+    if (!atBottomRef.current) {
+      atBottomRef.current = true;
+      setIsAtBottom(true);
+    }
+    if (!followRef.current) {
+      followRef.current = true;
+      setFollow(true);
+    }
     listRef.current?.scrollToEnd({ animated: false });
   }, []);
 
@@ -146,8 +165,10 @@ export default function TrafficLogScreen() {
     const distanceFromBottom =
       contentSize.height - layoutMeasurement.height - contentOffset.y;
     const atBottom = distanceFromBottom <= FOLLOW_PAUSE_THRESHOLD_PX;
-    atBottomRef.current = atBottom;
-    setIsAtBottom(atBottom);
+    if (atBottomRef.current !== atBottom) {
+      atBottomRef.current = atBottom;
+      setIsAtBottom(atBottom);
+    }
     if (!atBottom && followRef.current) {
       followRef.current = false;
       setFollow(false);
