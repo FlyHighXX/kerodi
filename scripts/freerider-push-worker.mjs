@@ -888,6 +888,11 @@ const server = createServer(async (request, response) => {
   let httpStatus = 200;
   let logDetail = '';
   let logFailure = false;
+  const remoteAddress = request.socket.remoteAddress ?? '';
+  const fromHost =
+    remoteAddress === '::1' ||
+    remoteAddress.startsWith('127.') ||
+    remoteAddress.startsWith('::ffff:127.');
   const originalWriteHead = response.writeHead.bind(response);
   response.writeHead = (status, ...args) => {
     httpStatus = status;
@@ -896,7 +901,7 @@ const server = createServer(async (request, response) => {
   response.once('finish', () => {
     if (urlPath === '/logs') return;
     recordTraffic({
-      from: 'app',
+      from: fromHost ? 'host' : 'app',
       to: 'worker',
       event: `${request.method} ${urlPath}`,
       status: logFailure || httpStatus >= 400 ? 'failure' : 'success',

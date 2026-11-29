@@ -1,4 +1,4 @@
-export type TrafficDirection = 'app' | 'worker' | 'hertzfreerider' | 'expo';
+export type TrafficDirection = 'app' | 'host' | 'worker' | 'hertzfreerider' | 'expo';
 export type TrafficStatus = 'success' | 'failure' | 'skipped';
 
 /** One sanitized hop in the app → worker → Hertz chain. */
