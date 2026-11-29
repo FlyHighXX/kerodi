@@ -32,7 +32,7 @@ import { useI18n } from '@/providers/locale-provider';
 
 const POLL_MS = 2000;
 const MAX_ENTRIES = 300;
-const FOLLOW_THRESHOLD_PX = 24;
+const FOLLOW_PAUSE_THRESHOLD_PX = 40;
 const SUCCESS_COLOR = '#2E9E5B';
 const FAILURE_COLOR = '#D9534F';
 const SKIPPED_COLOR = '#8A8F98';
@@ -46,6 +46,8 @@ export default function TrafficLogScreen() {
   const theme = useTheme();
   const cursorRef = useRef(0);
   const listRef = useRef<FlatList<TrafficLogEntry>>(null);
+  const autoScrollingRef = useRef(false);
+  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +58,13 @@ export default function TrafficLogScreen() {
   const [selected, setSelected] = useState<TrafficLogEntry | null>(null);
 
   useEffect(() => subscribeLocalTraffic(() => setLocalVersion((value) => value + 1)), []);
+
+  useEffect(
+    () => () => {
+      if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current);
+    },
+    [],
+  );
 
   const poll = useCallback(async (isActive: () => boolean) => {
     try {
@@ -119,20 +128,30 @@ export default function TrafficLogScreen() {
   }, [entries, query, level, hideLogReads, t]);
 
   const scrollToLatest = useCallback((animated = false) => {
+    autoScrollingRef.current = true;
+    if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current);
     listRef.current?.scrollToEnd({ animated });
+    autoScrollTimerRef.current = setTimeout(() => {
+      autoScrollingRef.current = false;
+      autoScrollTimerRef.current = null;
+    }, 150);
   }, []);
 
   useEffect(() => {
     if (follow) scrollToLatest(false);
-  }, [follow, visibleEntries, scrollToLatest]);
+  }, [follow, scrollToLatest]);
+
+  const handleContentSizeChange = useCallback(() => {
+    if (follow) scrollToLatest(false);
+  }, [follow, scrollToLatest]);
 
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (!follow) return;
+      if (!follow || autoScrollingRef.current) return;
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       const distanceFromBottom =
         contentSize.height - layoutMeasurement.height - contentOffset.y;
-      if (distanceFromBottom > FOLLOW_THRESHOLD_PX) setFollow(false);
+      if (distanceFromBottom > FOLLOW_PAUSE_THRESHOLD_PX) setFollow(false);
     },
     [follow],
   );
@@ -201,20 +220,20 @@ export default function TrafficLogScreen() {
               pressed && styles.pressed,
             ]}>
             <ThemedText type="smallBold" themeColor={follow ? 'text' : 'textSecondary'}>
-              {follow ? t('Following latest') : t('Scroll to latest')}
+              {follow ? t('Pause following') : t('Scroll to latest')}
             </ThemedText>
           </Pressable>
         </View>
 
+        <LogHeader />
         <FlatList
           ref={listRef}
           data={visibleEntries}
           style={styles.table}
           contentContainerStyle={styles.list}
-          ListHeaderComponent={<LogHeader />}
-          stickyHeaderIndices={[0]}
           keyExtractor={(entry) => entry.id}
           onScroll={handleScroll}
+          onContentSizeChange={handleContentSizeChange}
           scrollEventThrottle={16}
           ListEmptyComponent={
             <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
@@ -455,6 +474,7 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.two,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },

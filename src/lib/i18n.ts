@@ -190,7 +190,7 @@ const sv: Record<string, string> = {
   REQUEST: 'FÖRFRÅGAN',
   EVENT: 'HÄNDELSE',
   DETAIL: 'DETALJ',
-  'Following latest': 'Följer senaste',
+  'Pause following': 'Pausa följning',
   'Scroll to latest': 'Bläddra till senaste',
   Details: 'Detaljer',
   'HTTP status': 'HTTP-status',
