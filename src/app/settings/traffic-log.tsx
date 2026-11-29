@@ -1,6 +1,16 @@
 import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -23,7 +33,7 @@ import { useI18n } from '@/providers/locale-provider';
 
 const POLL_MS = 2000;
 const MAX_ENTRIES = 300;
-const LOG_WIDTH = 780;
+const FOLLOW_THRESHOLD_PX = 24;
 const SUCCESS_COLOR = '#2E9E5B';
 const FAILURE_COLOR = '#D9534F';
 const SKIPPED_COLOR = '#8A8F98';
@@ -36,12 +46,15 @@ export default function TrafficLogScreen() {
   const { t } = useI18n();
   const theme = useTheme();
   const cursorRef = useRef(0);
+  const listRef = useRef<FlatList<TrafficLogEntry>>(null);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [level, setLevel] = useState<LevelFilter>('all');
   const [hideLogReads, setHideLogReads] = useState(true);
+  const [follow, setFollow] = useState(true);
+  const [selected, setSelected] = useState<TrafficLogEntry | null>(null);
 
   useEffect(() => subscribeLocalTraffic(() => setLocalVersion((value) => value + 1)), []);
 
@@ -78,28 +91,52 @@ export default function TrafficLogScreen() {
   const entries = useMemo(() => {
     // localVersion changes when app-side traffic is recorded.
     void localVersion;
-    return mergeTrafficEntries(workerEntries, getLocalTraffic()).slice(0, MAX_ENTRIES);
+    return mergeTrafficEntries(workerEntries, getLocalTraffic())
+      .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+      .slice(0, MAX_ENTRIES);
   }, [workerEntries, localVersion]);
 
+  // Oldest first: the newest event is always the last row, like a log tail.
   const visibleEntries = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return entries.filter((entry) => {
-      if (hideLogReads && entry.event === 'GET /logs') return false;
-      if (level !== 'all' && entry.status !== level) return false;
-      if (!needle) return true;
-      return [
-        formatTrafficTime(entry.at),
-        levelLabel(entry.status, t),
-        directionLabel(entry.from, t),
-        directionLabel(entry.to, t),
-        entry.event,
-        entry.detail ?? '',
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(needle);
-    });
+    return entries
+      .filter((entry) => {
+        if (hideLogReads && entry.event === 'GET /logs') return false;
+        if (level !== 'all' && entry.status !== level) return false;
+        if (!needle) return true;
+        return [
+          formatTrafficTime(entry.at),
+          levelLabel(entry.status, t),
+          directionLabel(entry.from, t),
+          directionLabel(entry.to, t),
+          entry.event,
+          entry.detail ?? '',
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle);
+      })
+      .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   }, [entries, query, level, hideLogReads, t]);
+
+  const scrollToLatest = useCallback((animated = false) => {
+    listRef.current?.scrollToEnd({ animated });
+  }, []);
+
+  useEffect(() => {
+    if (follow) scrollToLatest(false);
+  }, [follow, visibleEntries, scrollToLatest]);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!follow) return;
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const distanceFromBottom =
+        contentSize.height - layoutMeasurement.height - contentOffset.y;
+      if (distanceFromBottom > FOLLOW_THRESHOLD_PX) setFollow(false);
+    },
+    [follow],
+  );
 
   return (
     <ThemedView style={styles.container}>
@@ -157,97 +194,180 @@ export default function TrafficLogScreen() {
           <ThemedText type="small" themeColor="textSecondary">
             {t('{{count}} shown', { count: visibleEntries.length })}
           </ThemedText>
+          <Pressable
+            onPress={() => setFollow((value) => !value)}
+            style={({ pressed }) => [
+              styles.followButton,
+              { backgroundColor: follow ? theme.backgroundSelected : theme.background },
+              pressed && styles.pressed,
+            ]}>
+            <ThemedText type="smallBold" themeColor={follow ? 'text' : 'textSecondary'}>
+              {follow ? t('Following latest') : t('Scroll to latest')}
+            </ThemedText>
+          </Pressable>
         </View>
 
-        <ScrollView horizontal style={styles.tableScroll} contentContainerStyle={styles.tableContent}>
-          <FlatList
-            data={visibleEntries}
-            style={styles.table}
-            contentContainerStyle={styles.list}
-            ListHeaderComponent={<LogHeader />}
-            stickyHeaderIndices={[0]}
-            keyExtractor={(entry) => entry.id}
-            ListEmptyComponent={
-              <ThemedText type="small" themeColor="textSecondary">
-                {t(
-                  'No traffic recorded yet. Open the Freerider tab or test the worker to generate events.',
-                )}
-              </ThemedText>
-            }
-            renderItem={({ item }) => <TrafficRow entry={item} />}
-          />
-        </ScrollView>
+        <FlatList
+          ref={listRef}
+          data={visibleEntries}
+          style={styles.table}
+          contentContainerStyle={styles.list}
+          ListHeaderComponent={<LogHeader />}
+          stickyHeaderIndices={[0]}
+          keyExtractor={(entry) => entry.id}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+          ListEmptyComponent={
+            <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
+              {t(
+                'No traffic recorded yet. Open the Freerider tab or test the worker to generate events.',
+              )}
+            </ThemedText>
+          }
+          renderItem={({ item, index }) => (
+            <TrafficRow entry={item} striped={index % 2 === 1} onPress={() => setSelected(item)} />
+          )}
+        />
       </SafeAreaView>
+
+      <Modal
+        visible={selected !== null}
+        onRequestClose={() => setSelected(null)}
+        animationType="slide"
+        presentationStyle="pageSheet">
+        <ThemedView style={styles.modalContainer}>
+          <SafeAreaView style={styles.modalSafeArea} edges={['top', 'left', 'right', 'bottom']}>
+            <View style={styles.modalHeader}>
+              <ThemedText type="subtitle">{t('Details')}</ThemedText>
+              <Pressable onPress={() => setSelected(null)} style={styles.modalClose} hitSlop={8}>
+                <ThemedText type="smallBold">{t('Close')}</ThemedText>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.modalContent}>
+              {selected ? (
+                <>
+                  <DetailRow label={t('TIME')} value={new Date(selected.at).toLocaleString()} />
+                  <DetailRow label={t('LEVEL')} value={levelLabel(selected.status, t)} />
+                  <DetailRow label={t('FROM')} value={directionLabel(selected.from, t, true)} />
+                  <DetailRow label={t('TO')} value={directionLabel(selected.to, t, true)} />
+                  <DetailRow label={t('REQUEST')} value={selected.event} />
+                  <DetailRow label={t('DETAIL')} value={formatTrafficDetail(selected) || '—'} />
+                  <DetailRow
+                    label={t('HTTP status')}
+                    value={selected.httpStatus ? String(selected.httpStatus) : '—'}
+                  />
+                  <DetailRow
+                    label={t('Duration')}
+                    value={
+                      typeof selected.durationMs === 'number'
+                        ? `${selected.durationMs} ms`
+                        : '—'
+                    }
+                  />
+                  <DetailRow label={t('Request ID')} value={selected.requestId ?? '—'} />
+                </>
+              ) : null}
+            </ScrollView>
+          </SafeAreaView>
+        </ThemedView>
+      </Modal>
     </ThemedView>
   );
 }
 
 function LogHeader() {
   const { t } = useI18n();
+  const theme = useTheme();
   return (
-    <ThemedView type="backgroundElement" style={styles.headerRow}>
-      <ThemedText type="smallBold" style={[styles.cell, styles.timeCell]}>
+    <ThemedView
+      type="backgroundElement"
+      style={[styles.headerRow, { borderBottomColor: theme.backgroundSelected }]}>
+      <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.timeCell]}>
         {t('TIME')}
       </ThemedText>
-      <ThemedText type="smallBold" style={[styles.cell, styles.levelCell]}>
+      <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.levelCell]}>
         {t('LEVEL')}
       </ThemedText>
-      <ThemedText type="smallBold" style={[styles.cell, styles.sourceCell]}>
-        {t('FROM')}
+      <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.flexCell]}>
+        {t('SEND')}
       </ThemedText>
-      <ThemedText type="smallBold" style={[styles.cell, styles.targetCell]}>
-        {t('TO')}
+      <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.flexCell]}>
+        {t('RECEIVE')}
       </ThemedText>
-      <ThemedText type="smallBold" style={[styles.cell, styles.eventCell]}>
-        {t('EVENT')}
-      </ThemedText>
-      <ThemedText type="smallBold" style={[styles.cell, styles.detailCell]}>
-        {t('DETAIL')}
+      <ThemedText
+        type="smallBold"
+        themeColor="textSecondary"
+        style={[styles.cell, styles.requestCell]}>
+        {t('REQUEST')}
       </ThemedText>
     </ThemedView>
   );
 }
 
-function TrafficRow({ entry }: { entry: TrafficLogEntry }) {
+function TrafficRow({
+  entry,
+  striped,
+  onPress,
+}: {
+  entry: TrafficLogEntry;
+  striped: boolean;
+  onPress: () => void;
+}) {
   const { t } = useI18n();
+  const theme = useTheme();
   const color = levelColor(entry.status);
 
   return (
-    <ThemedView type="backgroundElement" style={styles.row}>
-      <ThemedText type="code" style={[styles.cell, styles.timeCell]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        { borderBottomColor: theme.backgroundSelected },
+        striped && { backgroundColor: theme.backgroundElement },
+        pressed && styles.pressed,
+      ]}>
+      <ThemedText
+        type="code"
+        style={[styles.cell, styles.timeCell, { color: theme.textSecondary, opacity: 0.75 }]}
+        numberOfLines={1}>
         {formatTrafficTime(entry.at)}
       </ThemedText>
       <View style={[styles.cell, styles.levelCell, styles.levelValue]}>
         <View style={[styles.levelDot, { backgroundColor: color }]} />
-        <ThemedText type="smallBold" themeColor="textSecondary">
+        <ThemedText type="smallBold" themeColor="textSecondary" numberOfLines={1}>
           {levelLabel(entry.status, t)}
         </ThemedText>
       </View>
       <ThemedText
         type="small"
-        themeColor="textSecondary"
-        style={[styles.cell, styles.sourceCell]}
+        style={[styles.cell, styles.flexCell]}
         numberOfLines={1}>
         {directionLabel(entry.from, t)}
       </ThemedText>
       <ThemedText
         type="small"
-        themeColor="textSecondary"
-        style={[styles.cell, styles.targetCell]}
+        style={[styles.cell, styles.flexCell]}
         numberOfLines={1}>
         {directionLabel(entry.to, t)}
       </ThemedText>
-      <ThemedText type="code" style={[styles.cell, styles.eventCell]} numberOfLines={1}>
+      <ThemedText type="code" style={[styles.cell, styles.requestCell]} numberOfLines={1}>
         {entry.event}
       </ThemedText>
-      <ThemedText
-        type="small"
-        themeColor="textSecondary"
-        style={[styles.cell, styles.detailCell]}
-        numberOfLines={2}>
-        {formatTrafficDetail(entry)}
+    </Pressable>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.detailRow, { borderBottomColor: theme.backgroundSelected }]}>
+      <ThemedText type="smallBold" themeColor="textSecondary" style={styles.detailLabel}>
+        {label}
       </ThemedText>
-    </ThemedView>
+      <ThemedText type="small" style={styles.detailValue} selectable>
+        {value}
+      </ThemedText>
+    </View>
   );
 }
 
@@ -264,11 +384,11 @@ function levelColor(status: TrafficStatus) {
   return SUCCESS_COLOR;
 }
 
-function directionLabel(direction: TrafficDirection, t: Translate) {
+function directionLabel(direction: TrafficDirection, t: Translate, detailed = false) {
   if (direction === 'app') return t('App');
   if (direction === 'worker') return t('Worker');
-  if (direction === 'expo') return t('Expo Push');
-  return 'hertzfreerider.se';
+  if (direction === 'expo') return detailed ? t('Expo Push') : t('Expo');
+  return detailed ? 'hertzfreerider.se' : t('Hertz');
 }
 
 const styles = StyleSheet.create({
@@ -308,6 +428,7 @@ const styles = StyleSheet.create({
   },
   levels: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.one,
     paddingHorizontal: Spacing.four,
@@ -318,17 +439,17 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.one,
     borderRadius: Spacing.four,
   },
-  tableScroll: {
-    flex: 1,
-  },
-  tableContent: {
-    paddingHorizontal: Spacing.four,
+  followButton: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+    borderRadius: Spacing.four,
   },
   table: {
-    width: LOG_WIDTH,
+    flex: 1,
+    width: '100%',
   },
   list: {
-    gap: Spacing.one,
+    paddingHorizontal: Spacing.four,
     paddingBottom: BottomTabInset + Spacing.four,
   },
   headerRow: {
@@ -339,42 +460,75 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
+    minHeight: 34,
     paddingVertical: Spacing.two,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   cell: {
-    paddingHorizontal: Spacing.one,
+    paddingHorizontal: Spacing.half,
+    minWidth: 0,
   },
   timeCell: {
-    width: 78,
+    width: 58,
   },
   levelCell: {
-    width: 62,
+    width: 52,
   },
-  sourceCell: {
-    width: 90,
+  flexCell: {
+    flex: 1,
   },
-  targetCell: {
-    width: 110,
-  },
-  eventCell: {
-    width: 220,
-  },
-  detailCell: {
-    width: 220,
+  requestCell: {
+    flex: 2,
   },
   levelValue: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.one,
+    gap: Spacing.half,
   },
   levelDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
   },
+  emptyText: {
+    paddingVertical: Spacing.three,
+  },
   pressed: {
     opacity: 0.7,
+  },
+  modalContainer: {
+    flex: 1,
+  },
+  modalSafeArea: {
+    flex: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.three,
+  },
+  modalClose: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  modalContent: {
+    paddingHorizontal: Spacing.four,
+    paddingBottom: BottomTabInset + Spacing.four,
+    gap: Spacing.one,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  detailLabel: {
+    width: 110,
+  },
+  detailValue: {
+    flex: 1,
   },
 });
