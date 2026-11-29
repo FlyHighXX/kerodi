@@ -582,7 +582,7 @@ async function pollOnce() {
   await sendGroups(againGroups, 'available-again');
   lastProcessedFetchAt = feed.fetchedAt;
 
-  return remainingBackoff > 0 ? Math.max(2, remainingBackoff) : jitterSeconds(baseDelay);
+  return remainingCooldown > 0 ? Math.max(2, remainingCooldown) : jitterSeconds(baseDelay);
 }
 
 async function readBody(request) {
