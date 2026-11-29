@@ -46,8 +46,9 @@ export default function TrafficLogScreen() {
   const theme = useTheme();
   const cursorRef = useRef(0);
   const listRef = useRef<FlatList<TrafficLogEntry>>(null);
-  const autoScrollingRef = useRef(false);
-  const autoScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const followRef = useRef(true);
+  const atBottomRef = useRef(false);
+  const programmaticScrollUntilRef = useRef(0);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -55,16 +56,13 @@ export default function TrafficLogScreen() {
   const [level, setLevel] = useState<LevelFilter>('all');
   const [hideLogReads, setHideLogReads] = useState(true);
   const [follow, setFollow] = useState(true);
+  const [isAtBottom, setIsAtBottom] = useState(false);
   const [selected, setSelected] = useState<TrafficLogEntry | null>(null);
 
   useEffect(() => subscribeLocalTraffic(() => setLocalVersion((value) => value + 1)), []);
-
-  useEffect(
-    () => () => {
-      if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    followRef.current = follow;
+  }, [follow]);
 
   const poll = useCallback(async (isActive: () => boolean) => {
     try {
@@ -127,34 +125,36 @@ export default function TrafficLogScreen() {
       .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   }, [entries, query, level, hideLogReads, t]);
 
-  const scrollToLatest = useCallback((animated = false) => {
-    autoScrollingRef.current = true;
-    if (autoScrollTimerRef.current) clearTimeout(autoScrollTimerRef.current);
-    listRef.current?.scrollToEnd({ animated });
-    autoScrollTimerRef.current = setTimeout(() => {
-      autoScrollingRef.current = false;
-      autoScrollTimerRef.current = null;
-    }, 150);
+  const scrollToLatest = useCallback(() => {
+    // Ignore scroll events caused by this programmatic jump so they cannot be
+    // mistaken for the user scrolling away from the tail.
+    programmaticScrollUntilRef.current = Date.now() + 500;
+    atBottomRef.current = true;
+    setIsAtBottom(true);
+    followRef.current = true;
+    setFollow(true);
+    listRef.current?.scrollToEnd({ animated: false });
   }, []);
 
-  useEffect(() => {
-    if (follow) scrollToLatest(false);
-  }, [follow, scrollToLatest]);
-
   const handleContentSizeChange = useCallback(() => {
-    if (follow) scrollToLatest(false);
-  }, [follow, scrollToLatest]);
+    if (followRef.current) scrollToLatest();
+  }, [scrollToLatest]);
 
-  const handleScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (!follow || autoScrollingRef.current) return;
-      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-      const distanceFromBottom =
-        contentSize.height - layoutMeasurement.height - contentOffset.y;
-      if (distanceFromBottom > FOLLOW_PAUSE_THRESHOLD_PX) setFollow(false);
-    },
-    [follow],
-  );
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const distanceFromBottom =
+      contentSize.height - layoutMeasurement.height - contentOffset.y;
+    const atBottom = distanceFromBottom <= FOLLOW_PAUSE_THRESHOLD_PX;
+    atBottomRef.current = atBottom;
+    setIsAtBottom(atBottom);
+    if (!atBottom && followRef.current) {
+      followRef.current = false;
+      setFollow(false);
+    }
+  }, []);
+
+  const followingAtBottom = follow && isAtBottom;
 
   return (
     <ThemedView style={styles.container}>
@@ -213,14 +213,27 @@ export default function TrafficLogScreen() {
             {t('{{count}} shown', { count: visibleEntries.length })}
           </ThemedText>
           <Pressable
-            onPress={() => setFollow((value) => !value)}
+            onPress={() => {
+              if (followingAtBottom) {
+                followRef.current = false;
+                setFollow(false);
+              } else {
+                scrollToLatest();
+              }
+            }}
             style={({ pressed }) => [
               styles.followButton,
-              { backgroundColor: follow ? theme.backgroundSelected : theme.background },
+              {
+                backgroundColor: followingAtBottom
+                  ? theme.backgroundSelected
+                  : theme.background,
+              },
               pressed && styles.pressed,
             ]}>
-            <ThemedText type="smallBold" themeColor={follow ? 'text' : 'textSecondary'}>
-              {follow ? t('Pause following') : t('Scroll to latest')}
+            <ThemedText
+              type="smallBold"
+              themeColor={followingAtBottom ? 'text' : 'textSecondary'}>
+              {followingAtBottom ? t('Pause following') : t('Scroll to latest')}
             </ThemedText>
           </Pressable>
         </View>
