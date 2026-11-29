@@ -5,13 +5,13 @@ import { deviceLocale, translate } from '@/lib/i18n';
  * Layer on top of the public data that powers hertzfreerider.se.
  *
  * The site's route search reads `/api/transport-routes/` and `/api/locations/`
- * without authentication. The Freerider tab normally reads the worker's cached
- * feed to avoid extra public traffic; these helpers remain for the feed and
- * location fallback data. Booking still happens on hertzfreerider.se.
+ * without authentication. The Freerider tab reads the worker's cached feed and
+ * worker-owned store list so devices never make their own public requests;
+ * these helpers remain for the legacy direct feed fallback. Booking still
+ * happens on hertzfreerider.se.
  */
 
 export const FREERIDER_API_URL = 'https://hertzfreerider.se/api/transport-routes/';
-export const FREERIDER_LOCATIONS_URL = 'https://hertzfreerider.se/api/locations/';
 export const FREERIDER_SITE_URL = 'https://hertzfreerider.se/';
 
 // Shared between the foreground tab and the background notification task.
@@ -152,57 +152,6 @@ export async function fetchFreeriderRoutes(signal?: AbortSignal): Promise<RouteO
       from: 'app',
       to: 'hertzfreerider',
       event: 'GET /api/transport-routes/',
-      status,
-      detail,
-      durationMs: Date.now() - startedAt,
-    });
-  }
-}
-
-/** The full store list from the site's own locations endpoint. */
-export async function fetchFreeriderLocations(signal?: AbortSignal): Promise<FreerideLocation[]> {
-  const startedAt = Date.now();
-  let status: 'success' | 'failure' = 'success';
-  let detail = '';
-  try {
-    const response = await fetch(FREERIDER_LOCATIONS_URL, {
-      headers: { Accept: 'application/json' },
-      signal,
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        translate('hertzfreerider.se returned {{status}} for locations', {
-          status: response.status,
-        }),
-      );
-    }
-
-    const payload: unknown = await response.json();
-    if (!Array.isArray(payload)) {
-      throw new Error(translate('Unexpected locations response from hertzfreerider.se'));
-    }
-
-    const byName = new Map<string, FreerideLocation>();
-    for (const item of payload as FreerideLocation[]) {
-      if (!item?.name || !item.tracCode) continue;
-      if (!byName.has(item.name)) byName.set(item.name, item);
-    }
-
-    const locations = [...byName.values()].sort((a, b) =>
-      swedishCollator.compare(a.name, b.name),
-    );
-    detail = `${response.status} · ${locations.length} stores`;
-    return locations;
-  } catch (error) {
-    status = 'failure';
-    detail = error instanceof Error ? error.message : translate('Could not load stores…');
-    throw error;
-  } finally {
-    recordLocalTraffic({
-      from: 'app',
-      to: 'hertzfreerider',
-      event: 'GET /api/locations/',
       status,
       detail,
       durationMs: Date.now() - startedAt,

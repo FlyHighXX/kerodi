@@ -20,6 +20,7 @@ The worker listens on `0.0.0.0:8787` and exposes:
 |---|---|---|---|
 | `GET` | `/health` | — | Health check |
 | `GET` | `/routes` | — | Cached normalized feed only; bootstraps once if the worker has never fetched |
+| `GET` | `/locations` | — | Worker-owned store list; fetches Hertz at most once per locations TTL |
 | `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for pull-to-refresh |
 | `POST` | `/` | `{ token, from, to }` | Legacy preferences ack from Settings; does not start a listener |
 | `POST` | `/start` | `{ token, from, to, durationMinutes, excludeCountry? }` | Start a listener with a fresh baseline |
@@ -32,7 +33,9 @@ All fetches — scheduled polls, Start baselines, and pull-to-refresh — share 
 
 Both `/routes` and `/poll-now` return `nextAllowedAt`: the earliest epoch ms when another real Hertz fetch is allowed. It is the later of the normal throttle and any failure backoff. The app shows **Next update in {{seconds}}s** while this cooldown is active, **Ready for a new update** once it has passed, and a brief in-app banner when a refresh becomes allowed. Pulling to refresh during the cooldown returns the cached feed without making a Hertz request.
 
-The worker keeps a bounded, sanitized traffic log in `TRAFFIC_LOG_FILE`. It records app → worker HTTP requests, worker → Hertz feed fetches (including throttled skips), and worker → Expo push attempts with timestamps, source, destination, event, success/failure state, HTTP status, duration, and a small count/detail string. Request bodies, push tokens, and worker URLs are never stored. **Settings → Traffic log** merges these worker events with app-local events, including app → Hertz location fetches and failures that happen before a worker reply, and refreshes every two seconds while the screen is open. The `/logs` read itself is not logged by the worker to avoid a feedback loop. In the app, log rows are shown in a scrollable, log4j-style table with **Time / Level / From / To / Event / Detail** columns. The two-second `GET /logs` poller is hidden by default; use **Show log reads** to see it, filter by text, or filter by **All / Info / Error / Skip**.
+The store list is also worker-owned. `/locations` caches the full Hertz locations response for `LOCATIONS_REFRESH_SECONDS` (default seven days) and returns the same `fetchedAt`/`nextAllowedAt` shape. Devices keep a seven-day local copy as an offline fallback, so a fresh cache makes no app → worker request at all. With many users, Hertz still sees at most one locations request per TTL: device caches absorb reads and the worker throttle absorbs misses. Location errors back off from 60s up to `MAX_BACKOFF_SECONDS` and honour `Retry-After`.
+
+The worker keeps a bounded, sanitized traffic log in `TRAFFIC_LOG_FILE`. It records app → worker HTTP requests, worker → Hertz feed and locations fetches (including throttled skips), and worker → Expo push attempts with timestamps, source, destination, event, success/failure state, HTTP status, duration, and a small count/detail string. Request bodies, push tokens, and worker URLs are never stored. **Settings → Traffic log** merges these worker events with app-local events, such as failures that happen before a worker reply, and refreshes every two seconds while the screen is open. The `/logs` read itself is not logged by the worker to avoid a feedback loop. In the app, log rows are shown in a scrollable, log4j-style table with **Time / Level / From / To / Event / Detail** columns. The two-second `GET /logs` poller is hidden by default; use **Show log reads** to see it, filter by text, or filter by **All / Info / Error / Skip**.
 
 Multiple listeners can run for the same token. One feed poll serves all active listeners, and matches are grouped into one push per user to avoid duplicates. `excludeCountry` (for example `"NO"`) suppresses alerts for routes whose pickup or return country matches, and is also returned in `/status` so the app can keep active listeners in sync with the setting.
 
@@ -48,6 +51,7 @@ A route that disappears and later returns sends **Freerider route available agai
 |---|---|---|
 | `POLL_SECONDS` | `60` | Listener poll interval and shared refresh throttle |
 | `ROUTE_REFRESH_SECONDS` | same as `POLL_SECONDS` | Minimum seconds between any two hertz fetches |
+| `LOCATIONS_REFRESH_SECONDS` | `604800` (7 days) | Minimum seconds between hertz locations fetches (60s–30 days) |
 | `MAX_BACKOFF_SECONDS` | `600` | Maximum backoff after repeated feed errors |
 | `SESSIONS_FILE` | `./.freerider-sessions.json` | Session + seen-state file |
 | `HISTORY_FILE` | `./.freerider-history.json` | Persistent worker-owned history file; use an absolute path in systemd |
@@ -61,7 +65,7 @@ A route that disappears and later returns sends **Freerider route available agai
 
 The app starts with `http://100.77.0.70:8787` pre-filled in **Settings → Worker connection**, and any override is saved on the device. Tailscale must be connected on the device running the app; no worker token is needed. A build-time `EXPO_PUBLIC_FREERIDER_PUSH_ENDPOINT` can replace that default for custom builds.
 
-The Freerider tab reads cached `/routes`; tab focus and filter toggles only re-filter the local list. Pull-to-refresh uses the throttled `/poll-now` endpoint, so the device never makes its own hertzfreerider route request. The visible **Updated** time comes from the worker's `fetchedAt` (the last real Hertz fetch), so cache reads and throttled checks do not move it. Route lists and location suggestions use Swedish alphabet ordering, with Å, Ä, and Ö after Z. The locations list is cached on device for seven days. Open **Settings → Traffic log** for a realtime view of app, worker, and Hertz traffic.
+The Freerider tab reads cached `/routes`; tab focus and filter toggles only re-filter the local list. Pull-to-refresh uses the throttled `/poll-now` endpoint, so the device never makes its own hertzfreerider request. The visible **Updated** time comes from the worker's `fetchedAt` (the last real Hertz fetch), so cache reads and throttled checks do not move it. Route lists and location suggestions use Swedish alphabet ordering, with Å, Ä, and Ö after Z. The store list comes from worker-owned `/locations` and is cached on device for seven days; Settings reuses that same cache instead of fetching directly. Open **Settings → Traffic log** for a realtime view of app, worker, and Hertz traffic.
 
 Use a Tailscale address when the app is not on the same LAN as the worker. In this setup, the worker and Jenkins share one host:
 

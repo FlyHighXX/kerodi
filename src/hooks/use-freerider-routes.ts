@@ -1,7 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { fetchFreeriderLocations, type FreerideLocation, type RouteOffer } from '@/lib/freerider';
+import type { FreerideLocation, RouteOffer } from '@/lib/freerider';
+import { loadFreeriderLocations } from '@/lib/freerider-locations';
 import {
   clearLocalRouteHistory,
   latestHistoryUpdatedAt,
@@ -10,11 +11,8 @@ import {
 } from '@/lib/freerider-history';
 import { fetchWorkerRouteHistory, fetchWorkerRoutes } from '@/lib/freerider-sessions';
 import {
-  LOCATIONS_CACHE_TTL_MS,
-  readCachedLocations,
   readNewRouteIds,
   readSeenRouteIds,
-  writeCachedLocations,
   writeNewRouteIds,
   writeSeenRouteIds,
 } from '@/lib/freerider-storage';
@@ -82,29 +80,15 @@ export function useFreeriderRoutes() {
     };
   }, []);
 
-  // The full store list powers from/to suggestions even for places with no
-  // active route right now. Cache it for a week to avoid repeat public calls.
+  // The store list powers from/to suggestions. The worker owns the shared
+  // copy; a fresh device cache avoids an app → worker request entirely.
   useEffect(() => {
     let active = true;
-    const controller = new AbortController();
-
-    void (async () => {
-      const cached = await readCachedLocations();
-      if (cached?.locations.length && active) setLocations(cached.locations);
-      if (cached && Date.now() - cached.fetchedAt < LOCATIONS_CACHE_TTL_MS) return;
-
-      try {
-        const list = await fetchFreeriderLocations(controller.signal);
-        await writeCachedLocations(list);
-        if (active) setLocations(list);
-      } catch {
-        // Keep the cached list if the location endpoint is unavailable.
-      }
-    })();
-
+    void loadFreeriderLocations().then(({ locations: list }) => {
+      if (active) setLocations(list);
+    });
     return () => {
       active = false;
-      controller.abort();
     };
   }, []);
 
