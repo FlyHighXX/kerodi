@@ -69,6 +69,8 @@ export function mergeTrafficEntries(
     if (existing) {
       rows.set(existing.id, {
         ...existing,
+        from: entry.from,
+        to: entry.to,
         status: entry.status === 'failure' ? 'failure' : existing.status,
         detail: entry.status === 'failure' ? entry.detail : existing.detail ?? entry.detail,
       });

@@ -94,6 +94,7 @@ async function workerFetch<T>(path: string, options?: WorkerFetchOptions) {
         Accept: 'application/json',
         ...(options?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         'X-Kerodi-Request-Id': requestId,
+        'X-Kerodi-Client': 'app',
       },
       ...(options?.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       signal: controller.signal,
