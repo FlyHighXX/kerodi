@@ -137,6 +137,10 @@ while true; do
       log "Worker unreachable; sending fallback notification"
       printf 'down\n' >"$STATE_FILE"
       send_alert down
+    else
+      # A token may have been registered after the outage began. The helper
+      # deduplicates, so this is a no-op unless a notification is still due.
+      send_alert down
     fi
 
     stop_stale_worker

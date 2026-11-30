@@ -104,7 +104,7 @@ if (command === 'status') {
       'Freerider routes may be stale. The watchdog will try to restart the worker.',
       'worker-down',
     );
-    next.notifiedDown = true;
+    next.notifiedDown = state.tokens.length > 0;
   }
   await writeState(next);
 } else if (command === 'up') {
