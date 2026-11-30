@@ -136,6 +136,8 @@ const sv: Record<string, string> = {
   'Could not reset the worker URL.': 'Kunde inte återställa worker-URL:en.',
   'Save the URL before testing it.': 'Spara URL:en innan du testar den.',
   'Worker reachable.': 'Workern är nåbar.',
+  'Worker unreachable — showing cached routes':
+    'Arbetaren kan inte nås — visar sparade rutter',
   'Could not reach the worker. Check the URL and network.':
     'Kunde inte nå workern. Kontrollera URL:en och nätverket.',
   'Freerider settings': 'Freerider-inställningar',
@@ -163,6 +165,13 @@ const sv: Record<string, string> = {
     'Adressen till datorn som kör Freerider-workern. Nya installationer är förifyllda med http://100.77.0.70:8787 och sparas per enhet. Tailscale måste vara anslutet; ingen worker-token behövs. Aviseringar aktiveras automatiskt första gången du startar en bevakning på fliken Freerider.',
   'Saved: {{url}}': 'Sparad: {{url}}',
   'No worker URL saved yet.': 'Ingen worker-URL sparad ännu.',
+  'Worker-down alerts': 'Worker-aviseringar',
+  'Alerts when the watchdog cannot reach the worker. Uses a separate notification channel.':
+    'Aviseringar när vaktposten inte kan nå workern. Använder en separat aviseringskanal.',
+  'Could not enable worker alerts.': 'Kunde inte aktivera worker-aviseringar.',
+  'Could not disable worker alerts.': 'Kunde inte inaktivera worker-aviseringar.',
+  'Allow notifications to receive worker alerts.':
+    'Tillåt aviseringar för att få worker-aviseringar.',
   Test: 'Testa',
   Reset: 'Återställ',
   'Traffic log': 'Trafiklogg',

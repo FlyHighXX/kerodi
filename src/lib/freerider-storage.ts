@@ -8,6 +8,7 @@ import {
   POLL_SECONDS_KEY,
   SEEN_ROUTES_KEY,
   VIEW_SETTINGS_KEY,
+  WORKER_ALERTS_KEY,
   type FreerideLocation,
 } from '@/lib/freerider';
 
@@ -171,5 +172,20 @@ export async function readViewSettings(): Promise<FreeriderViewSettings> {
 export async function writeViewSettings(settings: FreeriderViewSettings) {
   try {
     await AsyncStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {}
+}
+
+/** Opt-in for watchdog-owned worker-down and recovery notifications. */
+export async function readWorkerAlertsEnabled(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(WORKER_ALERTS_KEY)) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export async function writeWorkerAlertsEnabled(enabled: boolean) {
+  try {
+    await AsyncStorage.setItem(WORKER_ALERTS_KEY, enabled ? 'true' : 'false');
   } catch {}
 }

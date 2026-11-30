@@ -40,6 +40,7 @@ export function useFreeriderRoutes() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workerUnreachable, setWorkerUnreachable] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
   const [cooldownNow, setCooldownNow] = useState(() => Date.now());
@@ -123,6 +124,7 @@ export function useFreeriderRoutes() {
         fetchWorkerRouteHistory(historyUpdatedAtRef.current, controller.signal),
       ]);
       if (routesResult.status === 'rejected') throw routesResult.reason;
+      setWorkerUnreachable(false);
       const { routes: next, fetchedAt, nextAllowedAt } = routesResult.value;
       const previous = seenRef.current;
       // The first feed load is a baseline; routes present then are not "new".
@@ -175,6 +177,7 @@ export function useFreeriderRoutes() {
       }
       void writeSeenRouteIds(seenRef.current);
     } catch (cause) {
+      setWorkerUnreachable(true);
       setError(
         controller.signal.aborted
           ? translate('The request timed out. Check your connection and try again.')
@@ -239,6 +242,7 @@ export function useFreeriderRoutes() {
     loading,
     refreshing,
     error,
+    workerUnreachable,
     lastUpdated,
     cooldownSeconds,
     refreshReadyBanner,

@@ -28,6 +28,8 @@ The worker listens on `0.0.0.0:8787` and exposes:
 | `GET` | `/history?since=<ms>` | — | Worker-owned history; returns records updated at or after `since`, or all records when omitted |
 | `POST` | `/status` | `{ token, since? }` | List active listeners (legacy builds also receive history here) |
 | `GET` | `/logs?since=<id>` | — | Sanitized app/worker/Hertz traffic events for the Settings log view |
+| `GET` | `/worker-alerts` | — | Watchdog alert state and registered device count |
+| `POST` | `/worker-alerts` | `{ token, enabled }` | Register or remove this device's worker-down push token |
 
 All fetches — scheduled polls, Start baselines, and pull-to-refresh — share one throttle of `ROUTE_REFRESH_SECONDS` (default 60s). Normal app reads use `/routes` and do not fetch hertzfreerider. Scheduled polls add ±10% jitter. Feed errors back off exponentially up to `MAX_BACKOFF_SECONDS` (default 600s), and `Retry-After` is honoured. With one active listener this is about 1,440 hertz requests/day instead of 8,640.
 
@@ -36,6 +38,8 @@ Both `/routes` and `/poll-now` return `nextAllowedAt`: the earliest epoch ms whe
 The store list is also worker-owned. `/locations` caches the full Hertz locations response for `LOCATIONS_REFRESH_SECONDS` (default seven days) and returns the same `fetchedAt`/`nextAllowedAt` shape. Devices keep a seven-day local copy as an offline fallback, so a fresh cache makes no app → worker request at all. With many users, Hertz still sees at most one locations request per TTL: device caches absorb reads and the worker throttle absorbs misses. Location errors back off from 60s up to `MAX_BACKOFF_SECONDS` and honour `Retry-After`.
 
 The worker keeps a bounded, sanitized traffic log in `TRAFFIC_LOG_FILE`. It records app → worker HTTP requests from the phone over Tailnet, host → worker requests from loopback checks such as the watchdog health probe, worker → Hertz feed and locations fetches (including throttled skips), and worker → Expo push attempts with timestamps, source, destination, event, success/failure state, HTTP status, duration, and a small count/detail string. Request bodies, push tokens, and worker URLs are never stored. App requests send `X-Kerodi-Client: app`, so the worker labels them app → worker even when they arrive through a loopback proxy; loopback requests without that marker, such as the watchdog health probe, remain host → worker. **Settings → Traffic log** merges these worker events with app-local events, such as failures that happen before a worker reply, and refreshes every two seconds while the screen is open. The `/logs` read itself is not logged by the worker to avoid a feedback loop. In the app, log rows are one-line **Time / Level / Send / Receive / Request** columns sized to the screen, with the newest event at the bottom like a log tail. A **Pause following** / **Scroll to latest** toggle controls auto-scroll; scrolling up also pauses it. Tap any row for a detail view with the full direction names, timestamp, detail string, HTTP status, duration, and request ID. The two-second `GET /logs` poller is hidden by default; use **Show log reads** to see it, filter by text, or filter by **All / Info / Error / Skip**.
+
+Worker-down alerts are separate from route alerts. **Settings → Worker-down alerts** registers the device token through `POST /worker-alerts`; the worker itself never sends worker-status pushes. The local watchdog checks `http://127.0.0.1:8787/health` with a timeout, writes crash/restart entries under `~/.kerodi`, and calls `scripts/freerider-worker-alert.mjs down` or `up`. That helper sends pushes on the separate Android `worker` channel and deduplicates notifications until recovery. A fresh `worker-manual-restart` marker suppresses crash alerts during controlled deploys. The Freerider tab shows **Worker unreachable — showing cached routes** whenever its own worker read fails.
 
 Multiple listeners can run for the same token. One feed poll serves all active listeners, and matches are grouped into one push per user to avoid duplicates. `excludeCountry` (for example `"NO"`) suppresses alerts for routes whose pickup or return country matches, and is also returned in `/status` so the app can keep active listeners in sync with the setting.
 
@@ -60,6 +64,8 @@ A route that disappears and later returns sends **Freerider route available agai
 | `EXPO_PUSH_URL` | Expo Push API | Override for testing |
 | `TRAFFIC_LOG_FILE` | `./.freerider-traffic-log.json` | Persistent bounded traffic log; use an absolute path on the host |
 | `TRAFFIC_LOG_LIMIT` | `500` | Number of recent traffic events kept (50–1000) |
+| `WORKER_PID_FILE` | `./freerider-worker.pid` | PID written at startup and removed on graceful shutdown |
+| `WORKER_ALERTS_FILE` | `./worker-alerts.json` | Push tokens and watchdog down/recovery state |
 
 ## 2. App configuration
 
