@@ -64,6 +64,8 @@ if ! pgrep -f 'freerider-push-worker.mjs' >/dev/null 2>&1; then
   SESSIONS_FILE="$RUN_DIR/freerider-sessions.json" \
   HISTORY_FILE="$RUN_DIR/freerider-history.json" \
   TRAFFIC_LOG_FILE="$RUN_DIR/freerider-traffic-log.json" \
+  WORKER_PID_FILE="$RUN_DIR/freerider-worker.pid" \
+  WORKER_ALERTS_FILE="$RUN_DIR/worker-alerts.json" \
   POLL_SECONDS=60 \
   LOCATIONS_REFRESH_SECONDS=604800 \
   CONTROL_HOST=0.0.0.0 \

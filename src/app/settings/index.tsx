@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -11,7 +11,11 @@ import { useFreeriderFilters } from '@/hooks/use-freerider-filters';
 import { useFreeriderViewSettings } from '@/hooks/use-freerider-view-settings';
 import { matchesLocationQuery, type FreerideLocation } from '@/lib/freerider';
 import { loadFreeriderLocations } from '@/lib/freerider-locations';
-import { checkWorkerHealth } from '@/lib/freerider-sessions';
+import { checkWorkerHealth, setWorkerAlertRegistration } from '@/lib/freerider-sessions';
+import {
+  readWorkerAlertsEnabled,
+  writeWorkerAlertsEnabled,
+} from '@/lib/freerider-storage';
 import {
   defaultWorkerUrl,
   isValidWorkerUrl,
@@ -40,6 +44,10 @@ export default function SettingsScreen() {
   const [workerUrlBusy, setWorkerUrlBusy] = useState(false);
   const [workerUrlError, setWorkerUrlError] = useState<string | null>(null);
   const [workerTestResult, setWorkerTestResult] = useState<string | null>(null);
+  const [workerAlertsEnabled, setWorkerAlertsEnabled] = useState(false);
+  const [workerAlertsBusy, setWorkerAlertsBusy] = useState(false);
+  const [workerAlertsError, setWorkerAlertsError] = useState<string | null>(null);
+  const workerAlertsHydrated = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +72,46 @@ export default function SettingsScreen() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void readWorkerAlertsEnabled().then((enabled) => {
+      if (!active) return;
+      setWorkerAlertsEnabled(enabled);
+      workerAlertsHydrated.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workerAlertsHydrated.current) return;
+    let active = true;
+    setWorkerAlertsBusy(true);
+    setWorkerAlertsError(null);
+    void setWorkerAlertRegistration(workerAlertsEnabled)
+      .then(() => {
+        if (active) void writeWorkerAlertsEnabled(workerAlertsEnabled);
+      })
+      .catch(() => {
+        if (active) {
+          setWorkerAlertsError(
+            t(
+              workerAlertsEnabled
+                ? 'Could not enable worker alerts.'
+                : 'Could not disable worker alerts.',
+            ),
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setWorkerAlertsBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [workerAlertsEnabled, t]);
 
   const saveWorkerUrl = useCallback(async () => {
     if (!isValidWorkerUrl(workerUrlDraft)) {
@@ -244,6 +292,25 @@ export default function SettingsScreen() {
             {workerTestResult ? (
               <ThemedText type="small" themeColor="textSecondary">
                 {workerTestResult}
+              </ThemedText>
+            ) : null}
+          </ThemedView>
+
+          <ThemedView type="backgroundElement" style={styles.card}>
+            <ThemedText type="smallBold">{t('Worker-down alerts')}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {t(
+                'Alerts when the watchdog cannot reach the worker. Uses a separate notification channel.',
+              )}
+            </ThemedText>
+            <ToggleRow
+              label={workerAlertsBusy ? '…' : t('Worker-down alerts')}
+              value={workerAlertsEnabled}
+              onChange={setWorkerAlertsEnabled}
+            />
+            {workerAlertsError ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {workerAlertsError}
               </ThemedText>
             ) : null}
           </ThemedView>

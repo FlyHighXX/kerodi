@@ -3,6 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FreerideLocation, RouteOffer } from '@/lib/freerider';
 import { historyRecords, type RouteHistoryRecord } from '@/lib/freerider-history';
 import {
+  ensureFreeriderPushToken,
+  readStoredFreeriderPushToken,
+} from '@/lib/freerider-push';
+import {
   recordLocalTraffic,
   type WorkerTrafficEntry,
 } from '@/lib/freerider-traffic-log';
@@ -139,6 +143,29 @@ export async function checkWorkerHealth() {
   } catch {
     return false;
   }
+}
+
+export type WorkerAlertsStatus = {
+  tokens: number;
+  downSince: number | null;
+  notifiedDown: boolean;
+};
+
+export function fetchWorkerAlertsStatus() {
+  return get<WorkerAlertsStatus>('/worker-alerts');
+}
+
+/** Register or remove this device's token from watchdog-owned worker alerts. */
+export async function setWorkerAlertRegistration(enabled: boolean) {
+  if (!enabled) {
+    const token = await readStoredFreeriderPushToken();
+    if (!token) return { ok: true, tokens: 0 };
+    return post<{ ok: boolean; tokens: number }>('/worker-alerts', { token, enabled: false });
+  }
+
+  const token = await ensureFreeriderPushToken();
+  if (!token) throw new Error(translate('Allow notifications to receive worker alerts.'));
+  return post<{ ok: boolean; tokens: number }>('/worker-alerts', { token, enabled: true });
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {

@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 
 const PUSH_TOKEN_KEY = 'kerodi.freerider.push-token.v1';
 export const FREERIDER_NOTIFICATION_CHANNEL = 'freerider';
+export const WORKER_NOTIFICATION_CHANNEL = 'worker';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -25,6 +26,15 @@ export async function registerFreeriderPushToken() {
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#FFCC00',
+      sound: 'default',
+    });
+
+    await Notifications.setNotificationChannelAsync(WORKER_NOTIFICATION_CHANNEL, {
+      name: 'Worker status',
+      description: 'Alerts when the Freerider worker is unreachable or recovers',
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF9800',
       sound: 'default',
     });
   }

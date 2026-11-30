@@ -10,7 +10,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
 
 const API_URL = 'https://hertzfreerider.se/api/transport-routes/';
 const LOCATIONS_URL = 'https://hertzfreerider.se/api/locations/';
@@ -29,6 +30,10 @@ const HISTORY_FILE = process.env.HISTORY_FILE ?? './.freerider-history.json';
 const CONTROL_HOST = process.env.CONTROL_HOST ?? '0.0.0.0';
 const CONTROL_PORT = Number(process.env.CONTROL_PORT ?? 8787);
 const TRAFFIC_LOG_FILE = process.env.TRAFFIC_LOG_FILE ?? './.freerider-traffic-log.json';
+const STATE_DIR = dirname(TRAFFIC_LOG_FILE);
+const PID_FILE = process.env.WORKER_PID_FILE ?? `${STATE_DIR}/freerider-worker.pid`;
+const WORKER_ALERTS_FILE =
+  process.env.WORKER_ALERTS_FILE ?? `${STATE_DIR}/worker-alerts.json`;
 const TRAFFIC_LOG_LIMIT = Math.min(
   1000,
   Math.max(50, Number(process.env.TRAFFIC_LOG_LIMIT) || 500),
@@ -121,6 +126,43 @@ async function loadTrafficLog() {
     nextTrafficLogId =
       trafficLog.reduce((max, entry) => Math.max(max, entry.id), 0) + 1;
   } catch {}
+}
+
+/** Tokens registered for worker-down/recovery pushes, plus watchdog state. */
+async function readWorkerAlerts() {
+  try {
+    const parsed = JSON.parse(await readFile(WORKER_ALERTS_FILE, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return emptyWorkerAlerts();
+    const value = parsed;
+    return {
+      tokens: Array.isArray(value.tokens)
+        ? value.tokens.filter((token) => typeof token === 'string').slice(0, 100)
+        : [],
+      downSince: Number.isFinite(value.downSince) ? value.downSince : null,
+      notifiedDown: value.notifiedDown === true,
+    };
+  } catch {
+    return emptyWorkerAlerts();
+  }
+}
+
+function emptyWorkerAlerts() {
+  return { tokens: [], downSince: null, notifiedDown: false };
+}
+
+async function writeWorkerAlerts(state) {
+  await writeFile(WORKER_ALERTS_FILE, JSON.stringify(state));
+}
+
+async function updateAlertToken(token, enabled) {
+  const cleanToken = typeof token === 'string' ? token.trim().slice(0, 256) : '';
+  if (!cleanToken) throw new Error('token is required');
+  const state = await readWorkerAlerts();
+  const tokens = enabled
+    ? [...new Set([...state.tokens, cleanToken])].slice(-100)
+    : state.tokens.filter((value) => value !== cleanToken);
+  await writeWorkerAlerts({ ...state, tokens });
+  return tokens.length;
 }
 
 function foldText(value) {
@@ -941,6 +983,26 @@ const server = createServer(async (request, response) => {
       return;
     }
 
+    // Worker-down alert registration and watchdog status. No token is required;
+    // the worker is Tailnet-only and this stores only device push tokens.
+    if (request.method === 'GET' && url.pathname === '/worker-alerts') {
+      const state = await readWorkerAlerts();
+      logDetail = `${state.tokens.length} token(s) · ${state.downSince ? 'unreachable' : 'reachable'}`;
+      sendJson(response, 200, {
+        tokens: state.tokens.length,
+        downSince: state.downSince,
+        notifiedDown: state.notifiedDown,
+      });
+      return;
+    }
+
+    if (request.method === 'POST' && url.pathname === '/worker-alerts') {
+      const count = await updateAlertToken(body.token, body.enabled === true);
+      logDetail = `${count} token(s) · ${body.enabled === true ? 'enabled' : 'disabled'}`;
+      sendJson(response, 200, { ok: true, tokens: count });
+      return;
+    }
+
     // Realtime log view. This endpoint is intentionally not itself logged on
     // the worker to avoid a feedback loop; the app records its own read.
     if (request.method === 'GET' && url.pathname === '/logs') {
@@ -1049,6 +1111,7 @@ let running = true;
 function shutdown() {
   if (!running) return;
   running = false;
+  void unlink(PID_FILE).catch(() => {});
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }
@@ -1056,13 +1119,15 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 await loadTrafficLog();
+await writeFile(PID_FILE, String(process.pid));
 
 server.listen(CONTROL_PORT, CONTROL_HOST, () => {
   console.log(
     `Freerider session worker listening on http://${CONTROL_HOST}:${CONTROL_PORT} ` +
-      `(poll default=${DEFAULT_POLL_SECONDS}s, refresh throttle=${ROUTE_REFRESH_SECONDS}s, ` +
+      `(pid ${process.pid}, poll default=${DEFAULT_POLL_SECONDS}s, refresh throttle=${ROUTE_REFRESH_SECONDS}s, ` +
       `locations TTL=${LOCATIONS_REFRESH_SECONDS}s, max backoff=${MAX_BACKOFF_SECONDS}s, ` +
-      `sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, traffic log=${TRAFFIC_LOG_FILE})`,
+      `sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, traffic log=${TRAFFIC_LOG_FILE}, ` +
+      `worker alerts=${WORKER_ALERTS_FILE})`,
   );
 });
 

@@ -63,6 +63,7 @@ git -C "$REPO_DIR" merge --ff-only origin/main
 for file in \
   "$REPO_DIR/scripts/deploy-worker.sh" \
   "$REPO_DIR/scripts/freerider-push-worker.mjs" \
+  "$REPO_DIR/scripts/freerider-worker-alert.mjs" \
   "$REPO_DIR/scripts/jenkins-webhook-proxy.mjs" \
   "$REPO_DIR/docs/tailscale/start-on-termux.sh" \
   "$REPO_DIR/docs/tailscale/watchdog.sh" \

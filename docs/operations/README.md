@@ -116,9 +116,9 @@ nohup bash /root/repos/kerodi/docs/tailscale/watchdog.sh \
   > /root/.kerodi/watchdog.log 2>&1 &
 ```
 
-The watchdog calls `start-on-termux.sh` every 60 seconds. Because that script is idempotent, it only starts services that are missing and restores Funnel if it is off.
+The watchdog checks `http://127.0.0.1:8787/health` with a five-second timeout every 60 seconds. When the check fails it logs the crash, sends worker-down pushes through `scripts/freerider-worker-alert.mjs`, and restarts the worker with `start-on-termux.sh`. Recovery sends a second push and clears the down state. Because the start script is idempotent, it only starts services that are missing and restores Funnel if it is off. A fresh `~/.kerodi/worker-manual-restart` marker suppresses the crash path during controlled deploys.
 
-To change the interval, set `KERODI_WATCHDOG_INTERVAL_SECONDS` before launching it.
+To change the interval or timeout, set `KERODI_WATCHDOG_INTERVAL_SECONDS` or `KERODI_HEALTH_TIMEOUT_SECONDS` before launching it.
 
 ### 4. Verify the setup
 
@@ -394,6 +394,23 @@ The script:
 
 The script logs to `~/.kerodi/worker-deploy.log`. It is also safe to run manually without `HEAD_SHA`; in that case it uses the current `origin/main`.
 
+### kerodi-worker-control
+
+Purpose: small Tailnet-only Jenkins console for worker status and controlled restarts. It is **not** exposed through Tailscale Funnel; the only Funnel target remains the webhook proxy on `127.0.0.1:8788`.
+
+Parameter:
+
+| Parameter | Allowed values | Purpose |
+| --- | --- | --- |
+| `ACTION` | `status`, `restart`, `logs`, `crashes` | Whitelisted control action |
+
+The shell step uses a `case` statement and rejects any other value. There is no arbitrary command parameter and no `refresh Hertz` action.
+
+- `status` prints worker health and the deployed SHA.
+- `restart` writes `~/.kerodi/worker-manual-restart`, stops the worker gracefully, and reruns `docs/tailscale/start-on-termux.sh`.
+- `logs` prints the tail of `~/.kerodi/worker.log` and `~/.kerodi/worker-deploy.log`.
+- `crashes` prints the tails of `~/.kerodi/worker-crashes.log` and `~/.kerodi/worker-restarts.log`.
+
 ## Token files and state files
 
 Do not commit these.
@@ -403,6 +420,12 @@ Do not commit these.
 /root/.kerodi/jenkins-webhook-token      Webhook token read by the proxy
 /root/.kerodi/freerider-history.json     Authoritative Freerider history
 /root/.kerodi/freerider-sessions.json    Current Freerider listener sessions
+/root/.kerodi/freerider-worker.pid       Worker PID, written at startup
+/root/.kerodi/worker-alerts.json         Worker-alert tokens and down/recovery state
+/root/.kerodi/worker-alerts.log          Worker-alert push log
+/root/.kerodi/worker-health-state        Watchdog's healthy/down state
+/root/.kerodi/worker-crashes.log         Unreachable-worker events
+/root/.kerodi/worker-restarts.log        Recovery events
 /root/.kerodi/worker-deployed-sha        Last main commit deployed to the worker
 /root/.kerodi/worker-manual-restart      Marker for controlled restarts
 /root/.kerodi/worker-deploy.log          Worker deploy log

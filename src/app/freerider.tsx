@@ -66,6 +66,7 @@ export default function FreeriderScreen() {
     loading,
     refreshing,
     error,
+    workerUnreachable,
     lastUpdated,
     cooldownSeconds,
     refreshReadyBanner,
@@ -161,6 +162,11 @@ export default function FreeriderScreen() {
 
   const listHeader = (
     <View style={styles.listHeader}>
+      {workerUnreachable ? (
+        <ThemedView type="backgroundElement" style={styles.workerBanner}>
+          <ThemedText type="smallBold">{t('Worker unreachable — showing cached routes')}</ThemedText>
+        </ThemedView>
+      ) : null}
       {refreshReadyBanner ? (
         <ThemedView type="backgroundElement" style={styles.readyBanner}>
           <ThemedText type="smallBold">{t('Refresh allowed')}</ThemedText>
@@ -420,6 +426,10 @@ const styles = StyleSheet.create({
   },
   readyBanner: {
     gap: Spacing.half,
+    padding: Spacing.two,
+    borderRadius: Spacing.three,
+  },
+  workerBanner: {
     padding: Spacing.two,
     borderRadius: Spacing.three,
   },
