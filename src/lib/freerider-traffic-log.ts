@@ -20,7 +20,7 @@ export type WorkerTrafficEntry = Omit<TrafficLogEntry, 'id'> & { id: number };
 const MAX_LOCAL_ENTRIES = 300;
 let localEntries: TrafficLogEntry[] = [];
 let localSequence = 0;
-const listeners = new Set<() => void>();
+const listeners = new Set<(entry: TrafficLogEntry) => void>();
 
 /** App-side record for a request, including failures before the worker replies. */
 export function recordLocalTraffic(
@@ -32,7 +32,7 @@ export function recordLocalTraffic(
     at: entry.at ?? Date.now(),
   };
   localEntries = [...localEntries, record].slice(-MAX_LOCAL_ENTRIES);
-  for (const listener of listeners) listener();
+  for (const listener of listeners) listener(record);
   return record;
 }
 
@@ -40,7 +40,7 @@ export function getLocalTraffic(): TrafficLogEntry[] {
   return localEntries;
 }
 
-export function subscribeLocalTraffic(listener: () => void) {
+export function subscribeLocalTraffic(listener: (entry: TrafficLogEntry) => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
