@@ -889,10 +889,12 @@ const server = createServer(async (request, response) => {
   let logDetail = '';
   let logFailure = false;
   const remoteAddress = request.socket.remoteAddress ?? '';
+  const fromApp = request.headers['x-kerodi-client'] === 'app';
   const fromHost =
-    remoteAddress === '::1' ||
-    remoteAddress.startsWith('127.') ||
-    remoteAddress.startsWith('::ffff:127.');
+    !fromApp &&
+    (remoteAddress === '::1' ||
+      remoteAddress.startsWith('127.') ||
+      remoteAddress.startsWith('::ffff:127.'));
   const originalWriteHead = response.writeHead.bind(response);
   response.writeHead = (status, ...args) => {
     httpStatus = status;
