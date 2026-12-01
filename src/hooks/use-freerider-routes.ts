@@ -119,36 +119,27 @@ export function useFreeriderRoutes() {
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
-      const [routesResult, historyResult] = await Promise.allSettled([
-        fetchWorkerRoutes({ force: options?.force, signal: controller.signal }),
-        fetchWorkerRouteHistory(historyUpdatedAtRef.current, controller.signal),
-      ]);
-      if (routesResult.status === 'rejected') throw routesResult.reason;
+      const routesResult = await fetchWorkerRoutes({
+        force: options?.force,
+        signal: controller.signal,
+      }).then(
+        (value) => ({ fulfilled: true as const, value }),
+        (reason: unknown) => ({ fulfilled: false as const, reason }),
+      );
+      if (!routesResult.fulfilled) throw routesResult.reason;
       setWorkerUnreachable(false);
       const { routes: next, fetchedAt, nextAllowedAt } = routesResult.value;
-      const previous = seenRef.current;
-      // The first feed load is a baseline; routes present then are not "new".
-      const appeared =
-        previous && !baselineRef.current
-          ? next.filter((route) => !previous.has(route.id))
-          : [];
-      baselineRef.current = false;
-      const currentIds = new Set(next.map((route) => route.id));
 
-      seenRef.current = new Set(currentIds);
-      setRoutes(next);
-      // Prepend so `newIds` doubles as a newest-first detection order for the UI.
-      // Keep unread ids across app updates, but drop routes that left the feed.
-      const appearedIds = appeared.map((route) => route.id);
-      const mergedNewIds = [
-        ...appearedIds,
-        ...newIdsRef.current.filter((id) => currentIds.has(id) && !appearedIds.includes(id)),
-      ];
-      newIdsRef.current = mergedNewIds;
-      setNewIds(mergedNewIds);
-      void writeNewRouteIds(mergedNewIds);
-
-      if (historyResult.status === 'fulfilled') {
+      // Read history after routes: a bootstrap read can trigger a fresh worker
+      // fetch, and we want that fetch's new records in this same refresh.
+      const historyResult = await fetchWorkerRouteHistory(
+        historyUpdatedAtRef.current,
+        controller.signal,
+      ).then(
+        (value) => ({ fulfilled: true as const, value }),
+        () => ({ fulfilled: false as const }),
+      );
+      if (historyResult.fulfilled) {
         const incoming = historyResult.value;
         const merged = mergeWorkerHistory(historyRef.current, incoming);
         historyRef.current = merged;
@@ -157,6 +148,35 @@ export function useFreeriderRoutes() {
           latestHistoryUpdatedAt(incoming),
         );
         setHistory(merged);
+      }
+
+      const previous = seenRef.current;
+      // An empty feed is not a trustworthy baseline. Keep the last seen/new
+      // state so a later real feed does not mark every route NEW.
+      if (next.length === 0) {
+        setRoutes([]);
+      } else {
+        // Only a non-empty previous list is a reliable baseline. An empty one
+        // means device state was lost, so treat this load as a baseline too.
+        const hasBaseline = previous !== null && previous.size > 0 && !baselineRef.current;
+        // The first feed load is a baseline; routes present then are not "new".
+        const appeared = hasBaseline ? next.filter((route) => !previous.has(route.id)) : [];
+        baselineRef.current = false;
+        const currentIds = new Set(next.map((route) => route.id));
+
+        seenRef.current = currentIds;
+        setRoutes(next);
+        // Prepend so `newIds` doubles as a newest-first detection order for the UI.
+        // Keep unread ids across app updates, but drop routes that left the feed.
+        const appearedIds = appeared.map((route) => route.id);
+        const mergedNewIds = [
+          ...appearedIds,
+          ...newIdsRef.current.filter((id) => currentIds.has(id) && !appearedIds.includes(id)),
+        ];
+        newIdsRef.current = mergedNewIds;
+        setNewIds(mergedNewIds);
+        void writeNewRouteIds(mergedNewIds);
+        void writeSeenRouteIds(seenRef.current);
       }
 
       // Only move the visible timestamp when the worker reports a newer real
@@ -175,7 +195,6 @@ export function useFreeriderRoutes() {
       } else if (hadCooldown && !options?.force) {
         setRefreshReadyBanner(true);
       }
-      void writeSeenRouteIds(seenRef.current);
     } catch (cause) {
       setWorkerUnreachable(true);
       setError(
@@ -210,6 +229,8 @@ export function useFreeriderRoutes() {
   }, [cooldownUntil, refresh]);
 
   const markAllSeen = useCallback(() => {
+    // An empty feed must not clear the last known baseline.
+    if (routes.length === 0) return;
     seenRef.current = new Set(routes.map((route) => route.id));
     newIdsRef.current = [];
     setNewIds([]);

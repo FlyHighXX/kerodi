@@ -48,6 +48,9 @@ let lastFetchAt = 0;
 let lastProcessedFetchAt = 0;
 let nextFetchAt = 0;
 let consecutiveFailures = 0;
+// Concurrent app reads and the poll loop share one fetch, and therefore one
+// history reconciliation. This also avoids racing writes to HISTORY_FILE.
+let routesFetchInFlight = null;
 
 let latestLocations = [];
 let lastLocationsFetchAt = 0;
@@ -348,39 +351,64 @@ function feedNextAllowedAt() {
  * Fetch at most once per ROUTE_REFRESH_SECONDS. Scheduled polls, Start
  * baselines, and manual checks share this throttle, so hertz sees one steady
  * client. Normal app reads use the cached feed without calling this.
+ *
+ * History is reconciled here, on every real fetch, rather than inside the
+ * listener poll loop. That keeps HISTORY_FILE current even when no push
+ * listener is active. Reappearance IDs are returned so the poll loop can
+ * still turn them into alerts when listeners are present.
  */
 async function ensureFreshRoutes() {
-  if (Date.now() < nextFetchAt) {
-    recordTraffic({
-      from: 'worker',
-      to: 'hertzfreerider',
-      event: 'Feed fetch skipped',
-      status: 'skipped',
-      detail: `Backoff until ${new Date(nextFetchAt).toLocaleTimeString()}`,
-    });
-    return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
-  }
-  if (lastFetchAt && Date.now() - lastFetchAt < ROUTE_REFRESH_SECONDS * 1000) {
-    recordTraffic({
-      from: 'worker',
-      to: 'hertzfreerider',
-      event: 'Feed fetch skipped',
-      status: 'skipped',
-      detail: `${ROUTE_REFRESH_SECONDS}s throttle`,
-    });
-    return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
-  }
+  if (routesFetchInFlight) return routesFetchInFlight;
+  const pending = (async () => {
+    if (Date.now() < nextFetchAt) {
+      recordTraffic({
+        from: 'worker',
+        to: 'hertzfreerider',
+        event: 'Feed fetch skipped',
+        status: 'skipped',
+        detail: `Backoff until ${new Date(nextFetchAt).toLocaleTimeString()}`,
+      });
+      return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+    }
+    if (lastFetchAt && Date.now() - lastFetchAt < ROUTE_REFRESH_SECONDS * 1000) {
+      recordTraffic({
+        from: 'worker',
+        to: 'hertzfreerider',
+        event: 'Feed fetch skipped',
+        status: 'skipped',
+        detail: `${ROUTE_REFRESH_SECONDS}s throttle`,
+      });
+      return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+    }
 
+    try {
+      const routes = await fetchRoutes();
+      latestRoutes = routes;
+      lastFetchAt = Date.now();
+      consecutiveFailures = 0;
+      nextFetchAt = 0;
+
+      // A history write must never make a successful feed read fail.
+      let history = null;
+      let reappearedIds = new Set();
+      try {
+        ({ history, reappearedIds } = await reconcileHistory(routes, lastFetchAt));
+      } catch (error) {
+        console.error(
+          `History reconcile failed: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+      return { routes, fetchedAt: lastFetchAt, refreshed: true, history, reappearedIds };
+    } catch (error) {
+      handleFeedFailure(error);
+      return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+    }
+  })();
+  routesFetchInFlight = pending;
   try {
-    const routes = await fetchRoutes();
-    latestRoutes = routes;
-    lastFetchAt = Date.now();
-    consecutiveFailures = 0;
-    nextFetchAt = 0;
-    return { routes, fetchedAt: lastFetchAt, refreshed: true };
-  } catch (error) {
-    handleFeedFailure(error);
-    return { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
+    return await pending;
+  } finally {
+    if (routesFetchInFlight === pending) routesFetchInFlight = null;
   }
 }
 
@@ -573,8 +601,8 @@ async function readHistory() {
 }
 
 async function writeHistory(history) {
-  historyCache = history;
   await writeFile(HISTORY_FILE, JSON.stringify(history, null, 2), 'utf8');
+  historyCache = history;
 }
 
 async function reconcileHistory(routes, now) {
@@ -813,12 +841,14 @@ async function sendGroups(grouped, kind) {
   }
 }
 
-async function pollOnce() {
+async function pollOnce(prefetchedFeed) {
   const sessions = pruneSessions(await readSessions());
   await writeSessions(sessions);
   if (sessions.length === 0) return 2;
 
-  const feed = await ensureFreshRoutes();
+  // /poll-now already fetched (and reconciled history) before checking
+  // sessions; reuse that result so its reappearance IDs are not lost.
+  const feed = prefetchedFeed ?? (await ensureFreshRoutes());
   const baseDelay = Math.min(...sessions.map((session) => clampSeconds(session.pollSeconds)));
   const remainingCooldown = Math.max(
     0,
@@ -830,7 +860,10 @@ async function pollOnce() {
 
   const now = Date.now();
   const routes = feed.routes;
-  const { history, reappearedIds } = await reconcileHistory(routes, now);
+  // ensureFreshRoutes reconciled history for this fetch, even if no listener
+  // was active at the time. Fall back to the stored copy for cached feeds.
+  const history = feed.history ?? (await readHistory());
+  const reappearedIds = feed.reappearedIds ?? new Set();
   // A restart can find routes already back in the feed; log the change but don't alert for it.
   const notifyReappeared = firstPollWithSessions ? new Set() : reappearedIds;
   firstPollWithSessions = false;
@@ -1023,6 +1056,13 @@ const server = createServer(async (request, response) => {
           ? await ensureFreshRoutes()
           : { routes: latestRoutes, fetchedAt: lastFetchAt, refreshed: false };
       logDetail = `${feed.routes.length} route(s) · fetched=${feed.refreshed ? 'yes' : 'no'}`;
+      // An empty snapshot before the first successful fetch is not a valid
+      // feed. Report it so devices keep their last known routes/seen state.
+      if (feed.fetchedAt === 0) {
+        logFailure = true;
+        sendJson(response, 503, { error: 'No cached feed available yet' });
+        return;
+      }
       sendJson(response, 200, {
         routes: feed.routes,
         fetchedAt: feed.fetchedAt,
@@ -1052,9 +1092,14 @@ const server = createServer(async (request, response) => {
     // forces alert processing when a new fetch actually happened.
     if (request.method === 'POST' && url.pathname === '/poll-now') {
       const feed = await ensureFreshRoutes();
-      if (feed.refreshed) lastProcessedFetchAt = 0;
-      await pollOnce();
       logDetail = `${feed.routes.length} route(s) · fetched=${feed.refreshed ? 'yes' : 'no'}`;
+      if (feed.fetchedAt === 0) {
+        logFailure = true;
+        sendJson(response, 503, { error: 'No feed available yet' });
+        return;
+      }
+      if (feed.refreshed) lastProcessedFetchAt = 0;
+      await pollOnce(feed);
       sendJson(response, 200, {
         ok: true,
         routes: feed.routes,
