@@ -24,9 +24,6 @@ export default function AppTabs() {
       <TabSlot style={{ height: '100%' }} />
       <TabList asChild>
         <CustomTabList>
-          <TabTrigger name="home" href="/" asChild>
-            <TabButton>{t('Home')}</TabButton>
-          </TabTrigger>
           <TabTrigger name="notes" href="/notes" asChild>
             <TabButton>{t('Notes')}</TabButton>
           </TabTrigger>
@@ -35,6 +32,9 @@ export default function AppTabs() {
           </TabTrigger>
           <TabTrigger name="freerider" href="/freerider" asChild>
             <TabButton>Freerider</TabButton>
+          </TabTrigger>
+          <TabTrigger name="listeners" href="/listeners" asChild>
+            <TabButton>{t('Listeners')}</TabButton>
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
             <TabButton>{t('Settings')}</TabButton>
