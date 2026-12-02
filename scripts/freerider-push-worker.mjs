@@ -79,7 +79,7 @@ function clampMinutes(value) {
   return Math.min(60 * 24, Math.max(1, Number.isFinite(number) ? Math.round(number) : 60));
 }
 
-/** Bounded, sanitized traffic log. Request bodies and push tokens are never stored. */
+/** Bounded, sanitized shared log for host/worker traffic only. */
 function recordTraffic(entry) {
   const record = {
     id: nextTrafficLogId++,
@@ -117,15 +117,29 @@ async function loadTrafficLog() {
   try {
     const parsed = JSON.parse(await readFile(TRAFFIC_LOG_FILE, 'utf8'));
     if (!Array.isArray(parsed)) return;
-    trafficLog = parsed
+    // This file is shared by every device, so keep only host/worker events.
+    // Older workers also stored app requests here; rewrite the file once to
+    // remove that per-device traffic from the shared log.
+    const kept = parsed
       .filter(
         (entry) =>
           entry &&
           Number.isFinite(entry.id) &&
           Number.isFinite(entry.at) &&
-          typeof entry.event === 'string',
+          typeof entry.event === 'string' &&
+          (entry.from === 'host' || entry.from === 'worker'),
       )
       .slice(-TRAFFIC_LOG_LIMIT);
+    if (kept.length !== parsed.length) {
+      try {
+        await writeFile(TRAFFIC_LOG_FILE, JSON.stringify(kept));
+      } catch (error) {
+        console.error(
+          `Traffic log cleanup failed: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+    trafficLog = kept;
     nextTrafficLogId =
       trafficLog.reduce((max, entry) => Math.max(max, entry.id), 0) + 1;
   } catch {}
@@ -976,9 +990,11 @@ const server = createServer(async (request, response) => {
     return originalWriteHead(status, ...args);
   };
   response.once('finish', () => {
-    if (urlPath === '/logs') return;
+    // App requests are recorded on each device instead. Only host-originated
+    // requests belong in the shared worker log.
+    if (urlPath === '/logs' || !fromHost) return;
     recordTraffic({
-      from: fromHost ? 'host' : 'app',
+      from: 'host',
       to: 'worker',
       event: `${request.method} ${urlPath}`,
       status: logFailure || httpStatus >= 400 ? 'failure' : 'success',
@@ -1042,7 +1058,9 @@ const server = createServer(async (request, response) => {
       const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
       const logs = trafficLog.filter((entry) => entry.id > since).slice(-limit);
-      const latestId = trafficLog.length ? trafficLog[trafficLog.length - 1].id : since;
+      // Report the real latest id, including 0 when the log is empty, so a
+      // client with an older cursor can detect a worker restart or file reset.
+      const latestId = trafficLog.length ? trafficLog[trafficLog.length - 1].id : 0;
       sendJson(response, 200, { logs, latestId, serverTime: Date.now() });
       return;
     }

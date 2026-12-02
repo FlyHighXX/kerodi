@@ -8,8 +8,6 @@ import {
   StyleSheet,
   TextInput,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -19,6 +17,7 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { fetchWorkerTrafficLogs } from '@/lib/freerider-sessions';
 import {
+  clearLocalTraffic,
   formatTrafficTime,
   getLocalTraffic,
   mergeTrafficEntries,
@@ -31,12 +30,15 @@ import {
 import { useI18n } from '@/providers/locale-provider';
 
 const POLL_MS = 2000;
+const LATEST_ID_TIMEOUT_MS = 1500;
 const MAX_ENTRIES = 300;
-const FOLLOW_PAUSE_THRESHOLD_PX = 40;
 const SUCCESS_COLOR = '#2E9E5B';
 const FAILURE_COLOR = '#D9534F';
 const SKIPPED_COLOR = '#8A8F98';
 const LEVELS = ['all', 'success', 'failure', 'skipped'] as const;
+
+/** Kept across screen mounts so a cleared view does not refill on revisit. */
+let clearedThroughWorkerId = 0;
 
 type LevelFilter = (typeof LEVELS)[number];
 type Translate = (key: string, options?: Record<string, string | number>) => string;
@@ -44,11 +46,12 @@ type Translate = (key: string, options?: Record<string, string | number>) => str
 export default function TrafficLogScreen() {
   const { t } = useI18n();
   const theme = useTheme();
-  const cursorRef = useRef(0);
+  const cursorRef = useRef(clearedThroughWorkerId);
+  const latestWorkerIdRef = useRef(clearedThroughWorkerId);
+  const generationRef = useRef(0);
+  const clearingRef = useRef(false);
   const listRef = useRef<FlatList<TrafficLogEntry>>(null);
   const followRef = useRef(true);
-  const atBottomRef = useRef(false);
-  const programmaticScrollUntilRef = useRef(0);
   const hideLogReadsRef = useRef(true);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
   const [localVersion, setLocalVersion] = useState(0);
@@ -57,7 +60,8 @@ export default function TrafficLogScreen() {
   const [level, setLevel] = useState<LevelFilter>('all');
   const [hideLogReads, setHideLogReads] = useState(true);
   const [follow, setFollow] = useState(true);
-  const [isAtBottom, setIsAtBottom] = useState(false);
+  const [clearVisible, setClearVisible] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [selected, setSelected] = useState<TrafficLogEntry | null>(null);
 
   useEffect(
@@ -76,10 +80,23 @@ export default function TrafficLogScreen() {
   }, [hideLogReads]);
 
   const poll = useCallback(async (isActive: () => boolean) => {
+    if (clearingRef.current) return;
+    const generation = generationRef.current;
     try {
       const since = cursorRef.current;
       const result = await fetchWorkerTrafficLogs(since);
-      if (!isActive()) return;
+      if (!isActive() || generation !== generationRef.current) return;
+      if (result.latestId < since) {
+        // The worker log restarted while this screen was open. Drop the old
+        // rows and start again from the new id sequence.
+        cursorRef.current = 0;
+        latestWorkerIdRef.current = 0;
+        clearedThroughWorkerId = 0;
+        setWorkerEntries([]);
+        setError(null);
+        return;
+      }
+      latestWorkerIdRef.current = result.latestId;
       const fresh = result.logs.filter((entry) => entry.id > since);
       cursorRef.current = Math.max(since, result.latestId);
       if (fresh.length === 0) {
@@ -140,18 +157,10 @@ export default function TrafficLogScreen() {
       .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   }, [entries, query, level, hideLogReads, t]);
 
+  // Following is an explicit choice: scrolling never turns it off. While it is
+  // on, any new content snaps back to the tail; while it is off, the current
+  // position is left alone even as the log grows.
   const scrollToLatest = useCallback(() => {
-    // Ignore scroll events caused by this programmatic jump so they cannot be
-    // mistaken for the user scrolling away from the tail.
-    programmaticScrollUntilRef.current = Date.now() + 500;
-    if (!atBottomRef.current) {
-      atBottomRef.current = true;
-      setIsAtBottom(true);
-    }
-    if (!followRef.current) {
-      followRef.current = true;
-      setFollow(true);
-    }
     listRef.current?.scrollToEnd({ animated: false });
   }, []);
 
@@ -159,23 +168,44 @@ export default function TrafficLogScreen() {
     if (followRef.current) scrollToLatest();
   }, [scrollToLatest]);
 
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (Date.now() < programmaticScrollUntilRef.current) return;
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const distanceFromBottom =
-      contentSize.height - layoutMeasurement.height - contentOffset.y;
-    const atBottom = distanceFromBottom <= FOLLOW_PAUSE_THRESHOLD_PX;
-    if (atBottomRef.current !== atBottom) {
-      atBottomRef.current = atBottom;
-      setIsAtBottom(atBottom);
-    }
-    if (!atBottom && followRef.current) {
-      followRef.current = false;
-      setFollow(false);
+  const latestVisibleId = visibleEntries.length
+    ? visibleEntries[visibleEntries.length - 1].id
+    : null;
+  useEffect(() => {
+    if (latestVisibleId !== null && followRef.current) scrollToLatest();
+  }, [latestVisibleId, scrollToLatest]);
+
+  const clearLog = useCallback(async () => {
+    setClearVisible(false);
+    setClearing(true);
+    clearingRef.current = true;
+    generationRef.current += 1;
+    try {
+      // Advance past the shared rows that exist right now, so clearing this
+      // device's view does not let them reappear on the next poll. The worker
+      // log itself is left untouched.
+      let latest = latestWorkerIdRef.current;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), LATEST_ID_TIMEOUT_MS);
+      try {
+        latest = (await fetchWorkerTrafficLogs(0, controller.signal)).latestId;
+      } catch {
+        // Clearing the device view must also work while the worker is offline.
+      } finally {
+        clearTimeout(timer);
+      }
+      latestWorkerIdRef.current = latest;
+      cursorRef.current = latest;
+      clearedThroughWorkerId = latest;
+      clearLocalTraffic();
+      setWorkerEntries([]);
+      setLocalVersion((value) => value + 1);
+      setError(null);
+    } finally {
+      clearingRef.current = false;
+      setClearing(false);
     }
   }, []);
-
-  const followingAtBottom = follow && isAtBottom;
 
   return (
     <ThemedView style={styles.container}>
@@ -235,26 +265,37 @@ export default function TrafficLogScreen() {
           </ThemedText>
           <Pressable
             onPress={() => {
-              if (followingAtBottom) {
+              if (followRef.current) {
                 followRef.current = false;
                 setFollow(false);
               } else {
+                followRef.current = true;
+                setFollow(true);
                 scrollToLatest();
               }
             }}
             style={({ pressed }) => [
               styles.followButton,
               {
-                backgroundColor: followingAtBottom
-                  ? theme.backgroundSelected
-                  : theme.background,
+                backgroundColor: follow ? theme.backgroundSelected : theme.background,
               },
               pressed && styles.pressed,
             ]}>
-            <ThemedText
-              type="smallBold"
-              themeColor={followingAtBottom ? 'text' : 'textSecondary'}>
-              {followingAtBottom ? t('Pause following') : t('Scroll to latest')}
+            <ThemedText type="smallBold" themeColor={follow ? 'text' : 'textSecondary'}>
+              {follow ? t('Pause following') : t('Scroll to latest')}
+            </ThemedText>
+          </Pressable>
+          <Pressable
+            disabled={clearing}
+            onPress={() => setClearVisible(true)}
+            style={({ pressed }) => [
+              styles.clearButton,
+              { backgroundColor: theme.background },
+              pressed && styles.pressed,
+              clearing && styles.disabled,
+            ]}>
+            <ThemedText type="smallBold" themeColor="textSecondary">
+              {clearing ? t('Clearing…') : t('Clear log')}
             </ThemedText>
           </Pressable>
         </View>
@@ -266,9 +307,7 @@ export default function TrafficLogScreen() {
           style={styles.table}
           contentContainerStyle={styles.list}
           keyExtractor={(entry) => entry.id}
-          onScroll={handleScroll}
           onContentSizeChange={handleContentSizeChange}
-          scrollEventThrottle={16}
           ListEmptyComponent={
             <ThemedText type="small" themeColor="textSecondary" style={styles.emptyText}>
               {t(
@@ -322,6 +361,51 @@ export default function TrafficLogScreen() {
             </ScrollView>
           </SafeAreaView>
         </ThemedView>
+      </Modal>
+
+      <Modal
+        visible={clearVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!clearing) setClearVisible(false);
+        }}>
+        <Pressable
+          style={styles.confirmBackdrop}
+          onPress={() => {
+            if (!clearing) setClearVisible(false);
+          }}>
+          <ThemedView type="backgroundElement" style={styles.confirmSheet}>
+            <ThemedText type="subtitle">{t('Clear log?')}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {t('This clears the log on this device only. The shared worker log is kept.')}
+            </ThemedText>
+            <View style={styles.confirmActions}>
+              <Pressable
+                disabled={clearing}
+                onPress={() => setClearVisible(false)}
+                style={({ pressed }) => [
+                  styles.confirmButton,
+                  pressed && styles.pressed,
+                  clearing && styles.disabled,
+                ]}>
+                <ThemedText type="smallBold">{t('Cancel')}</ThemedText>
+              </Pressable>
+              <Pressable
+                disabled={clearing}
+                onPress={() => void clearLog()}
+                style={({ pressed }) => [
+                  styles.confirmButton,
+                  pressed && styles.pressed,
+                  clearing && styles.disabled,
+                ]}>
+                <ThemedText type="smallBold" style={{ color: FAILURE_COLOR }}>
+                  {clearing ? t('Clearing…') : t('Clear log')}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </ThemedView>
+        </Pressable>
       </Modal>
     </ThemedView>
   );
@@ -497,6 +581,14 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.one,
     borderRadius: Spacing.four,
   },
+  clearButton: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+    borderRadius: Spacing.four,
+  },
+  disabled: {
+    opacity: 0.5,
+  },
   table: {
     flex: 1,
     width: '100%',
@@ -584,5 +676,26 @@ const styles = StyleSheet.create({
   },
   detailValue: {
     flex: 1,
+  },
+  confirmBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: Spacing.four,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  confirmSheet: {
+    borderRadius: Spacing.three,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: Spacing.two,
+  },
+  confirmButton: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderRadius: Spacing.four,
   },
 });

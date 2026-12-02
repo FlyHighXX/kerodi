@@ -201,6 +201,12 @@ const sv: Record<string, string> = {
   DETAIL: 'DETALJ',
   'Pause following': 'Pausa följning',
   'Scroll to latest': 'Bläddra till senaste',
+  'Clear log': 'Rensa logg',
+  'Clear log?': 'Rensa loggen?',
+  'Clearing…': 'Rensar…',
+  Cancel: 'Avbryt',
+  'This clears the log on this device only. The shared worker log is kept.':
+    'Detta rensar loggen endast på den här enheten. Den delade worker-loggen finns kvar.',
   Details: 'Detaljer',
   'HTTP status': 'HTTP-status',
   Duration: 'Varaktighet',
