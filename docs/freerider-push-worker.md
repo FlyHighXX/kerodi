@@ -18,7 +18,7 @@ The worker listens on `0.0.0.0:8787` and exposes:
 
 | Method | Path | Body | Purpose |
 |---|---|---|---|
-| `GET` | `/health` | — | Health check |
+| `GET` | `/health` | — | Health check; includes worker and host memory when available |
 | `GET` | `/routes` | — | Cached normalized feed only; bootstraps once if the worker has never fetched |
 | `GET` | `/locations` | — | Worker-owned store list; fetches Hertz at most once per locations TTL |
 | `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for pull-to-refresh |
@@ -27,9 +27,11 @@ The worker listens on `0.0.0.0:8787` and exposes:
 | `POST` | `/stop` | `{ token, id }` | Stop one listener |
 | `GET` | `/history?since=<ms>` | — | Worker-owned history; returns records updated at or after `since`, or all records when omitted |
 | `POST` | `/status` | `{ token, since? }` | List active listeners (legacy builds also receive history here) |
-| `GET` | `/logs?since=<id>` | — | Sanitized app/worker/Hertz traffic events for the Settings log view |
+| `GET` | `/logs?since=<id>` | — | Sanitized host/worker/Hertz traffic events for the Settings log view |
 | `GET` | `/worker-alerts` | — | Watchdog alert state and registered device count |
 | `POST` | `/worker-alerts` | `{ token, enabled }` | Register or remove this device's worker-down push token |
+
+`GET /health` returns the active session count plus a `memory` block. `workerRssMiB` and `workerHeapUsedMiB` come from the worker process; `hostTotalMiB` and `hostAvailableMiB` come from `/proc/meminfo` when the host exposes it. **Settings → Worker connection → Test** displays the worker RSS and host RAM, which makes it possible to check the 8 GB host without opening a shell. The watchdog health request uses the same endpoint and records the worker and host figures in the shared traffic log.
 
 All fetches — scheduled polls, Start baselines, and pull-to-refresh — share one throttle of `ROUTE_REFRESH_SECONDS` (default 60s). Normal app reads use `/routes` and do not fetch hertzfreerider. Scheduled polls add ±10% jitter. Feed errors back off exponentially up to `MAX_BACKOFF_SECONDS` (default 600s), and `Retry-After` is honoured. With one active listener this is about 1,440 hertz requests/day instead of 8,640.
 
@@ -37,7 +39,7 @@ Both `/routes` and `/poll-now` return `nextAllowedAt`: the earliest epoch ms whe
 
 The store list is also worker-owned. `/locations` caches the full Hertz locations response for `LOCATIONS_REFRESH_SECONDS` (default seven days) and returns the same `fetchedAt`/`nextAllowedAt` shape. Devices keep a seven-day local copy as an offline fallback, so a fresh cache makes no app → worker request at all. With many users, Hertz still sees at most one locations request per TTL: device caches absorb reads and the worker throttle absorbs misses. Location errors back off from 60s up to `MAX_BACKOFF_SECONDS` and honour `Retry-After`.
 
-The worker keeps a bounded, sanitized traffic log in `TRAFFIC_LOG_FILE`. It records app → worker HTTP requests from the phone over Tailnet, host → worker requests from loopback checks such as the watchdog health probe, worker → Hertz feed and locations fetches (including throttled skips), and worker → Expo push attempts with timestamps, source, destination, event, success/failure state, HTTP status, duration, and a small count/detail string. Request bodies, push tokens, and worker URLs are never stored. App requests send `X-Kerodi-Client: app`, so the worker labels them app → worker even when they arrive through a loopback proxy; loopback requests without that marker, such as the watchdog health probe, remain host → worker. **Settings → Traffic log** merges these worker events with app-local events, such as failures that happen before a worker reply, and refreshes every two seconds while the screen is open. The `/logs` read itself is not logged by the worker to avoid a feedback loop. In the app, log rows are one-line **Time / Level / Send / Receive / Request** columns sized to the screen, with the newest event at the bottom like a log tail. A **Pause following** / **Scroll to latest** toggle controls auto-scroll; scrolling up also pauses it. Tap any row for a detail view with the full direction names, timestamp, detail string, HTTP status, duration, and request ID. The two-second `GET /logs` poller is hidden by default; use **Show log reads** to see it, filter by text, or filter by **All / Info / Error / Skip**.
+The worker keeps a bounded, sanitized shared traffic log in `TRAFFIC_LOG_FILE`, but it records only host/worker traffic: host → worker requests from loopback checks such as the watchdog health probe, worker → Hertz feed and locations fetches (including throttled skips), and worker → Expo push attempts with timestamps, source, destination, event, success/failure state, HTTP status, duration, and a small count/detail string. Request bodies, push tokens, and worker URLs are never stored. App → worker requests are not written to the shared file; each device records its own app → worker events in memory, including failures that happen before a worker reply. App requests still send `X-Kerodi-Client: app`, so app traffic through a loopback proxy is classified as app and stays out of the shared log. On startup the worker removes legacy app → worker records from the shared file. **Settings → Traffic log** merges the shared worker events with the device's local events and refreshes every two seconds while the screen is open. The `/logs` read itself is not logged by the worker to avoid a feedback loop. In the app, log rows are one-line **Time / Level / Send / Receive / Request** columns sized to the screen, with the newest event at the bottom like a log tail. A **Pause following** / **Scroll to latest** toggle controls auto-scroll: following stays on until you explicitly pause it, and every new event snaps back to the tail even if you scrolled away in the meantime. When paused, the current position is left alone as events arrive. **Clear log** asks for confirmation, then clears only this device's view and local events; the shared worker log is kept. Tap any row for a detail view with the full direction names, timestamp, detail string, HTTP status, duration, and request ID. The two-second `GET /logs` poller is hidden by default; use **Show log reads** to see it, filter by text, or filter by **All / Info / Error / Skip**.
 
 Worker-down alerts are separate from route alerts. **Settings → Worker-down alerts** registers the device token through `POST /worker-alerts`; the worker itself never sends worker-status pushes. The local watchdog checks `http://127.0.0.1:8787/health` with a timeout, writes crash/restart entries under `~/.kerodi`, and calls `scripts/freerider-worker-alert.mjs down` or `up`. That helper sends pushes on the separate Android `worker` channel and deduplicates notifications until recovery. A fresh `worker-manual-restart` marker suppresses crash alerts during controlled deploys. The Freerider tab shows **Worker unreachable — showing cached routes** whenever its own worker read fails.
 
@@ -62,7 +64,7 @@ A route that disappears and later returns sends **Freerider route available agai
 | `CONTROL_PORT` | `8787` | HTTP control port |
 | `CONTROL_HOST` | `0.0.0.0` | Bind address |
 | `EXPO_PUSH_URL` | Expo Push API | Override for testing |
-| `TRAFFIC_LOG_FILE` | `./.freerider-traffic-log.json` | Persistent bounded traffic log; use an absolute path on the host |
+| `TRAFFIC_LOG_FILE` | `./.freerider-traffic-log.json` | Persistent bounded shared host/worker traffic log; use an absolute path on the host |
 | `TRAFFIC_LOG_LIMIT` | `500` | Number of recent traffic events kept (50–1000) |
 | `WORKER_PID_FILE` | `./freerider-worker.pid` | PID written at startup and removed on graceful shutdown |
 | `WORKER_ALERTS_FILE` | `./worker-alerts.json` | Push tokens and watchdog down/recovery state |

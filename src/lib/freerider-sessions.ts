@@ -54,7 +54,21 @@ function makeRequestId() {
 function describeWorkerPayload(path: string, payload: unknown) {
   if (!payload || typeof payload !== 'object') return '';
   const data = payload as Record<string, unknown>;
-  if (path === '/health') return `${Number(data.sessions) || 0} session(s)`;
+  if (path === '/health') {
+    const memory =
+      data.memory && typeof data.memory === 'object'
+        ? (data.memory as Record<string, unknown>)
+        : null;
+    const rss = finiteNumber(memory?.workerRssMiB);
+    const available = finiteNumber(memory?.hostAvailableMiB);
+    return [
+      `${Number(data.sessions) || 0} session(s)`,
+      rss === null ? null : `worker ${Math.round(rss)} MB`,
+      available === null ? null : `host ${Math.round(available)} MB free`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
   if (Array.isArray(data.routes)) {
     return `${data.routes.length} route(s) · fetched=${data.refreshed ? 'yes' : 'no'}`;
   }
@@ -136,12 +150,51 @@ async function workerFetch<T>(path: string, options?: WorkerFetchOptions) {
   }
 }
 
-export async function checkWorkerHealth() {
+export type WorkerHealthMemory = {
+  workerRssMiB: number | null;
+  workerHeapUsedMiB: number | null;
+  hostTotalMiB: number | null;
+  hostAvailableMiB: number | null;
+};
+
+export type WorkerHealth = {
+  ok: boolean;
+  sessions: number;
+  memory: WorkerHealthMemory | null;
+};
+
+function finiteNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+export async function checkWorkerHealth(): Promise<WorkerHealth | null> {
   try {
-    const { response } = await workerFetch('/health', { timeoutMs: 5000 });
-    return response.ok;
+    const { response, payload } = await workerFetch<{
+      ok?: unknown;
+      sessions?: unknown;
+      memory?: unknown;
+    }>('/health', { timeoutMs: 5000 });
+    if (!response.ok) return null;
+    const memory =
+      payload.memory && typeof payload.memory === 'object'
+        ? (payload.memory as Record<string, unknown>)
+        : null;
+    return {
+      ok: payload.ok === true,
+      sessions: Number(payload.sessions) || 0,
+      memory: memory
+        ? {
+            workerRssMiB: finiteNumber(memory.workerRssMiB),
+            workerHeapUsedMiB: finiteNumber(memory.workerHeapUsedMiB),
+            hostTotalMiB: finiteNumber(memory.hostTotalMiB),
+            hostAvailableMiB: finiteNumber(memory.hostAvailableMiB),
+          }
+        : null,
+    };
   } catch {
-    return false;
+    return null;
   }
 }
 

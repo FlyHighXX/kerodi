@@ -40,6 +40,11 @@ export function getLocalTraffic(): TrafficLogEntry[] {
   return localEntries;
 }
 
+/** Clear this device's in-memory app-side events without touching the worker log. */
+export function clearLocalTraffic() {
+  localEntries = [];
+}
+
 export function subscribeLocalTraffic(listener: (entry: TrafficLogEntry) => void) {
   listeners.add(listener);
   return () => {
