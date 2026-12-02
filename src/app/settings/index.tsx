@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -7,10 +7,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { useFreeriderFilters } from '@/hooks/use-freerider-filters';
 import { useFreeriderViewSettings } from '@/hooks/use-freerider-view-settings';
-import { matchesLocationQuery, type FreerideLocation } from '@/lib/freerider';
-import { loadFreeriderLocations } from '@/lib/freerider-locations';
 import {
   checkWorkerHealth,
   setWorkerAlertRegistration,
@@ -31,8 +28,6 @@ import { useI18n } from '@/providers/locale-provider';
 export default function SettingsScreen() {
   const theme = useTheme();
   const { t } = useI18n();
-  const { fromQuery, setFromQuery, toQuery, setToQuery, clearLocations } =
-    useFreeriderFilters();
   const {
     showUnavailable,
     setShowUnavailable,
@@ -42,7 +37,6 @@ export default function SettingsScreen() {
     setExcludeNorway,
   } = useFreeriderViewSettings();
 
-  const [locations, setLocations] = useState<FreerideLocation[]>([]);
   const [workerUrlDraft, setWorkerUrlDraft] = useState('');
   const [workerUrlSaved, setWorkerUrlSaved] = useState('');
   const [workerUrlBusy, setWorkerUrlBusy] = useState(false);
@@ -53,18 +47,6 @@ export default function SettingsScreen() {
   const [workerAlertsBusy, setWorkerAlertsBusy] = useState(false);
   const [workerAlertsError, setWorkerAlertsError] = useState<string | null>(null);
   const workerAlertsHydrated = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    loadFreeriderLocations()
-      .then(({ locations: list }) => {
-        if (active) setLocations(list);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -183,48 +165,11 @@ export default function SettingsScreen() {
         <View style={styles.header}>
           <ThemedText type="subtitle">{t('Freerider settings')}</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {t('Used by the routes tab and the new-route watcher.')}
+            {t('Worker connection, notifications, and route list options.')}
           </ThemedText>
         </View>
 
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <ThemedView type="backgroundElement" style={styles.card}>
-            <View style={styles.rowBetween}>
-              <ThemedText type="smallBold" themeColor="textSecondary">
-                {t('SEARCH LOCATIONS')}
-              </ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {locations.length > 0
-                  ? t('{{count}} stores', { count: locations.length })
-                  : t('Loading stores…')}
-              </ThemedText>
-            </View>
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('Type a city or part of a name. “Stockholm” matches every Stockholm store.')}
-            </ThemedText>
-
-            <LocationField
-              label={t('FROM')}
-              value={fromQuery}
-              onChangeValue={setFromQuery}
-              locations={locations}
-              placeholder={t('e.g. Stockholm')}
-            />
-            <LocationField
-              label={t('TO')}
-              value={toQuery}
-              onChangeValue={setToQuery}
-              locations={locations}
-              placeholder={t('e.g. Göteborg')}
-            />
-
-            {fromQuery.length > 0 || toQuery.length > 0 ? (
-              <Pressable onPress={clearLocations} hitSlop={8}>
-                <ThemedText type="link">{t('Clear places')}</ThemedText>
-              </Pressable>
-            ) : null}
-          </ThemedView>
-
           <ThemedView type="backgroundElement" style={styles.card}>
             <ThemedText type="smallBold">{t('Route list')}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
@@ -253,7 +198,7 @@ export default function SettingsScreen() {
             <ThemedText type="smallBold">{t('Worker connection')}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
               {t(
-                'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Tailscale must be connected; no worker token is needed. Notifications are set up automatically the first time you start a listener on the Freerider tab.',
+                'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Tailscale must be connected; no worker token is needed. Notification permission is requested automatically when needed.',
               )}
             </ThemedText>
             <TextInput
@@ -394,88 +339,6 @@ function ToggleRow({
   );
 }
 
-type LocationFieldProps = {
-  label: string;
-  value: string;
-  onChangeValue: (value: string) => void;
-  locations: FreerideLocation[];
-  placeholder: string;
-};
-
-function LocationField({
-  label,
-  value,
-  onChangeValue,
-  locations,
-  placeholder,
-}: LocationFieldProps) {
-  const theme = useTheme();
-  const { t } = useI18n();
-  const [showAll, setShowAll] = useState(false);
-
-  const { suggestions, totalMatches } = useMemo(() => {
-    const matches = value.trim()
-      ? locations.filter((location) => matchesLocationQuery(location, value))
-      : locations;
-    return {
-      totalMatches: matches.length,
-      suggestions:
-        !value.trim() && !showAll ? [] : showAll ? matches : matches.slice(0, 10),
-    };
-  }, [locations, showAll, value]);
-
-  return (
-    <View style={styles.locationField}>
-      <ThemedText type="smallBold" themeColor="textSecondary">
-        {label}
-      </ThemedText>
-      <TextInput
-        value={value}
-        onChangeText={onChangeValue}
-        placeholder={placeholder}
-        placeholderTextColor={theme.textSecondary}
-        autoCorrect={false}
-        autoCapitalize="none"
-        style={[styles.searchInput, { backgroundColor: theme.background, color: theme.text }]}
-      />
-
-      {suggestions.length > 0 ? (
-        <ScrollView style={styles.suggestionList} nestedScrollEnabled showsVerticalScrollIndicator>
-          {suggestions.map((location) => (
-            <Pressable
-              key={location.tracCode}
-              onPress={() => {
-                onChangeValue(location.name);
-                setShowAll(false);
-              }}
-              style={({ pressed }) => [
-                styles.suggestionRow,
-                pressed && styles.pressed,
-              ]}>
-              <ThemedText type="small" style={styles.suggestionName}>
-                {location.name}
-              </ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {[location.city ? t(location.city) : location.city, location.country?.toUpperCase()]
-                  .filter(Boolean)
-                  .join(', ')}
-              </ThemedText>
-            </Pressable>
-          ))}
-        </ScrollView>
-      ) : null}
-
-      {totalMatches > 10 || showAll ? (
-        <Pressable onPress={() => setShowAll((current) => !current)} hitSlop={8}>
-          <ThemedText type="link">
-            {showAll ? t('Show fewer') : t('Show all {{count}} stores', { count: totalMatches })}
-          </ThemedText>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -539,24 +402,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontSize: 15,
-  },
-  locationField: {
-    gap: Spacing.one,
-  },
-  suggestionList: {
-    maxHeight: 180,
-  },
-  suggestionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.two,
-    borderRadius: Spacing.two,
-  },
-  suggestionName: {
-    flex: 1,
   },
   disabled: {
     opacity: 0.5,

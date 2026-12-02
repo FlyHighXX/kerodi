@@ -4,9 +4,8 @@ import { useCallback, useRef, useState } from 'react';
 import { readLocationFilters, writeLocationFilters } from '@/lib/freerider-storage';
 
 /**
- * Shared, persisted Freerider search settings. Both the routes tab and the
- * settings tab use this hook, reloading whenever a tab gains focus so changes
- * made in Settings appear immediately on the routes screen.
+ * Persisted Freerider route-list filter. Listener rules are stored separately
+ * in use-freerider-listener-rules.
  */
 export function useFreeriderFilters() {
   const [fromQuery, setFromQueryState] = useState('');

@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FreeriderHistorySheet } from '@/components/freerider-history-sheet';
 import { FreeriderRouteLink } from '@/components/freerider-route-link';
-import { FreeriderWatchControl } from '@/components/freerider-watch-control';
+import { LocationSearchField } from '@/components/location-search-field';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -25,6 +25,7 @@ import {
   filterRoutes,
   formatDuration,
   formatLocalDateTime,
+  type FreerideLocation,
   type RouteOffer,
 } from '@/lib/freerider';
 import {
@@ -33,6 +34,7 @@ import {
   routeFromHistory,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
+import { loadFreeriderLocations } from '@/lib/freerider-locations';
 import { registerFreeriderScrollToTop } from '@/lib/freerider-scroll-to-top';
 import { useI18n } from '@/providers/locale-provider';
 
@@ -46,8 +48,10 @@ function formatClock(timestamp: number) {
 export default function FreeriderScreen() {
   const theme = useTheme();
   const { t } = useI18n();
-  const { fromQuery, toQuery } = useFreeriderFilters();
+  const { fromQuery, setFromQuery, toQuery, setToQuery, clearLocations } =
+    useFreeriderFilters();
   const { showUnavailable, showExpired, excludeNorway } = useFreeriderViewSettings();
+  const [locations, setLocations] = useState<FreerideLocation[]>([]);
   const [newOnly, setNewOnly] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyFocusId, setHistoryFocusId] = useState<number | null>(null);
@@ -60,6 +64,16 @@ export default function FreeriderScreen() {
       }),
     [],
   );
+
+  useEffect(() => {
+    let active = true;
+    void loadFreeriderLocations().then(({ locations: loaded }) => {
+      if (active) setLocations(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     routes,
@@ -176,7 +190,30 @@ export default function FreeriderScreen() {
         </ThemedView>
       ) : null}
 
-      <FreeriderWatchControl from={fromQuery} to={toQuery} />
+      <ThemedView type="backgroundElement" style={styles.viewFilterCard}>
+        <View style={styles.rowBetween}>
+          <ThemedText type="smallBold">{t('Route filter')}</ThemedText>
+          {fromQuery || toQuery ? (
+            <Pressable onPress={clearLocations} hitSlop={8}>
+              <ThemedText type="link">{t('Clear places')}</ThemedText>
+            </Pressable>
+          ) : null}
+        </View>
+        <LocationSearchField
+          label={t('FROM')}
+          value={fromQuery}
+          onChangeValue={setFromQuery}
+          locations={locations}
+          placeholder={t('e.g. Stockholm')}
+        />
+        <LocationSearchField
+          label={t('TO')}
+          value={toQuery}
+          onChangeValue={setToQuery}
+          locations={locations}
+          placeholder={t('e.g. Göteborg')}
+        />
+      </ThemedView>
 
       <ThemedView type="backgroundElement" style={styles.statusCard}>
         <View style={styles.rowBetween}>
@@ -430,6 +467,11 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   workerBanner: {
+    padding: Spacing.two,
+    borderRadius: Spacing.three,
+  },
+  viewFilterCard: {
+    gap: Spacing.two,
     padding: Spacing.two,
     borderRadius: Spacing.three,
   },
