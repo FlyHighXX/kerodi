@@ -17,6 +17,9 @@ type Props = {
   onChangeValue: (value: string) => void;
   locations: FreerideLocation[];
   placeholder?: string;
+  /** Checkbox selections are kept separately so more than one store can be chosen. */
+  selected?: string[];
+  onToggleSelected?: (name: string) => void;
 };
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -46,12 +49,16 @@ export function LocationSearchField({
   onChangeValue,
   locations,
   placeholder,
+  selected = [],
+  onToggleSelected,
 }: Props) {
   const theme = useTheme();
   const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
   const [focused, setFocused] = useState(false);
+  const multiSelect = !!onToggleSelected;
 
+  const selectedKeys = useMemo(() => new Set(selected.map(foldText)), [selected]);
   const matches = useMemo(
     () =>
       value.trim()
@@ -77,19 +84,48 @@ export function LocationSearchField({
         autoCapitalize="none"
         style={[styles.input, { backgroundColor: theme.background, color: theme.text }]}
       />
+      {multiSelect && selected.length > 0 ? (
+        <View style={styles.selectedList}>
+          {selected.map((name) => (
+            <Pressable
+              key={foldText(name)}
+              onPress={() => onToggleSelected?.(name)}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.selectedChip,
+                { backgroundColor: theme.backgroundSelected },
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText type="small" themeColor="text">
+                ✓ {name} ×
+              </ThemedText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {visible.length > 0 ? (
-        <ScrollView style={styles.suggestionList} nestedScrollEnabled showsVerticalScrollIndicator>
+        <ScrollView
+          style={styles.suggestionList}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          showsVerticalScrollIndicator>
           {visible.map((location) => {
-            const selected = foldText(location.name) === foldText(value);
+            const checked = multiSelect
+              ? selectedKeys.has(foldText(location.name))
+              : foldText(location.name) === foldText(value);
             return (
               <Pressable
                 key={location.tracCode}
                 onPress={() => {
-                  onChangeValue(selected ? '' : location.name);
+                  if (multiSelect) {
+                    onToggleSelected?.(location.name);
+                    return;
+                  }
+                  onChangeValue(checked ? '' : location.name);
                   setFocused(false);
                 }}
                 style={({ pressed }) => [styles.suggestionRow, pressed && styles.pressed]}>
-                <Checkbox checked={selected} />
+                <Checkbox checked={checked} />
                 <ThemedText type="small" style={styles.suggestionName}>
                   {location.name}
                 </ThemedText>
@@ -121,6 +157,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.two,
     fontSize: 15,
+  },
+  selectedList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
+  },
+  selectedChip: {
+    paddingVertical: Spacing.half,
+    paddingHorizontal: Spacing.two,
+    borderRadius: Spacing.three,
   },
   suggestionList: {
     maxHeight: 150,

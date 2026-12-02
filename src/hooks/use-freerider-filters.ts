@@ -1,23 +1,30 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { readLocationFilters, writeLocationFilters } from '@/lib/freerider-storage';
+import { foldText } from '@/lib/freerider';
+import {
+  readLocationFilters,
+  writeLocationFilters,
+  type LocationFilters,
+} from '@/lib/freerider-storage';
 
-/**
- * Persisted Freerider route-list filter. Listener rules are stored separately
- * in use-freerider-listener-rules.
- */
+const EMPTY_FILTERS: LocationFilters = {
+  from: '',
+  to: '',
+  fromLocations: [],
+  toLocations: [],
+};
+
+/** Persisted Freerider route-list filter. Listener rules are stored separately. */
 export function useFreeriderFilters() {
-  const [fromQuery, setFromQueryState] = useState('');
-  const [toQuery, setToQueryState] = useState('');
+  const [filters, setFilters] = useState<LocationFilters>(EMPTY_FILTERS);
   const [ready, setReady] = useState(false);
   const mounted = useRef(true);
 
   const reload = useCallback(async () => {
-    const filters = await readLocationFilters();
+    const stored = await readLocationFilters();
     if (!mounted.current) return;
-    setFromQueryState(filters.from);
-    setToQueryState(filters.to);
+    setFilters(stored);
     setReady(true);
   }, []);
 
@@ -31,33 +38,55 @@ export function useFreeriderFilters() {
     }, [reload]),
   );
 
+  useEffect(() => {
+    if (ready) void writeLocationFilters(filters);
+  }, [filters, ready]);
+
   const setFromQuery = useCallback(
-    (value: string) => {
-      setFromQueryState(value);
-      if (ready) void writeLocationFilters({ from: value, to: toQuery });
-    },
-    [ready, toQuery],
+    (from: string) => setFilters((current) => ({ ...current, from })),
+    [],
   );
-
   const setToQuery = useCallback(
-    (value: string) => {
-      setToQueryState(value);
-      if (ready) void writeLocationFilters({ from: fromQuery, to: value });
-    },
-    [fromQuery, ready],
+    (to: string) => setFilters((current) => ({ ...current, to })),
+    [],
   );
 
-  const clearLocations = useCallback(() => {
-    setFromQueryState('');
-    setToQueryState('');
-    if (ready) void writeLocationFilters({ from: '', to: '' });
-  }, [ready]);
+  const toggleLocation = useCallback(
+    (field: 'fromLocations' | 'toLocations', name: string) => {
+      setFilters((current) => {
+        const values = current[field];
+        const exists = values.some((value) => foldText(value) === foldText(name));
+        return {
+          ...current,
+          [field]: exists
+            ? values.filter((value) => foldText(value) !== foldText(name))
+            : [...values, name],
+        };
+      });
+    },
+    [],
+  );
+
+  const toggleFromLocation = useCallback(
+    (name: string) => toggleLocation('fromLocations', name),
+    [toggleLocation],
+  );
+  const toggleToLocation = useCallback(
+    (name: string) => toggleLocation('toLocations', name),
+    [toggleLocation],
+  );
+
+  const clearLocations = useCallback(() => setFilters(EMPTY_FILTERS), []);
 
   return {
-    fromQuery,
+    fromQuery: filters.from,
     setFromQuery,
-    toQuery,
+    toQuery: filters.to,
     setToQuery,
+    fromLocations: filters.fromLocations,
+    toLocations: filters.toLocations,
+    toggleFromLocation,
+    toggleToLocation,
     clearLocations,
   };
 }

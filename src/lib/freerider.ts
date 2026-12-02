@@ -178,10 +178,23 @@ export function compareRoutesByLocation(a: RouteOffer, b: RouteOffer) {
   );
 }
 
+function matchesLocationField(
+  location: Pick<FreerideLocation, 'name' | 'tracCode' | 'country' | 'city'>,
+  query: string,
+  selected: readonly string[],
+) {
+  if (selected.length > 0) {
+    return selected.some((name) => foldText(name) === foldText(location.name));
+  }
+  return matchesLocationQuery(location, query);
+}
+
 export function filterRoutes(
   routes: RouteOffer[],
   fromQuery: string,
   toQuery: string,
+  fromLocations: readonly string[],
+  toLocations: readonly string[],
   newOnly: boolean,
   newIds: ReadonlySet<number>,
   /** Offer ids in the order they were discovered, newest first. */
@@ -189,13 +202,11 @@ export function filterRoutes(
   sortMode: 'detection' | 'location' = 'detection',
 ) {
   const discoveryRank = new Map(newOrder.map((id, index) => [id, index]));
-  const hasFrom = foldText(fromQuery).length > 0;
-  const hasTo = foldText(toQuery).length > 0;
 
   return routes
     .filter((route) => {
-      if (hasFrom && !matchesLocationQuery(route.pickupLocation, fromQuery)) return false;
-      if (hasTo && !matchesLocationQuery(route.returnLocation, toQuery)) return false;
+      if (!matchesLocationField(route.pickupLocation, fromQuery, fromLocations)) return false;
+      if (!matchesLocationField(route.returnLocation, toQuery, toLocations)) return false;
       if (newOnly && !newIds.has(route.id)) return false;
       return true;
     })

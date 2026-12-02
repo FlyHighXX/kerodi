@@ -18,6 +18,8 @@ import {
 export type LocationFilters = {
   from: string;
   to: string;
+  fromLocations: string[];
+  toLocations: string[];
 };
 
 export type FreeriderViewSettings = {
@@ -152,16 +154,32 @@ export async function writeListenerRules(rules: FreeriderListenerRule[]) {
   } catch {}
 }
 
+function normalizeLocationList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const normalized = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(normalized)];
+}
+
 export async function readLocationFilters(): Promise<LocationFilters> {
   const parsed = await readJson(LOCATION_FILTERS_KEY);
   if (parsed && typeof parsed === 'object') {
-    const value = parsed as { from?: unknown; to?: unknown };
+    const value = parsed as {
+      from?: unknown;
+      to?: unknown;
+      fromLocations?: unknown;
+      toLocations?: unknown;
+    };
     return {
       from: typeof value.from === 'string' ? value.from : '',
       to: typeof value.to === 'string' ? value.to : '',
+      fromLocations: normalizeLocationList(value.fromLocations),
+      toLocations: normalizeLocationList(value.toLocations),
     };
   }
-  return { from: '', to: '' };
+  return { from: '', to: '', fromLocations: [], toLocations: [] };
 }
 
 export async function readPollSeconds(): Promise<number | null> {
@@ -181,9 +199,17 @@ export async function writePollSeconds(seconds: number) {
   } catch {}
 }
 
-export async function writeLocationFilters({ from, to }: LocationFilters) {
+export async function writeLocationFilters({
+  from,
+  to,
+  fromLocations,
+  toLocations,
+}: LocationFilters) {
   try {
-    await AsyncStorage.setItem(LOCATION_FILTERS_KEY, JSON.stringify({ from, to }));
+    await AsyncStorage.setItem(
+      LOCATION_FILTERS_KEY,
+      JSON.stringify({ from, to, fromLocations, toLocations }),
+    );
   } catch {}
 }
 

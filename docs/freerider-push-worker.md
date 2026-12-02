@@ -87,7 +87,7 @@ Use `Test` in Settings to check the connection. Saved addresses work across buil
 In the app:
 
 1. Open **Settings → Worker connection**; the worker URL is already filled in. Tap **Save** to keep it, or change it first.
-2. On the **Freerider** tab, set the inline FROM/TO route filter. This only changes the visible route list.
+2. On the **Freerider** tab, set the inline FROM/TO route filter. Tick several stores to match any of them within each field. This only changes the visible route list.
 3. Open the **Listeners** tab, tap **Add listener**, and set FROM/TO inline. Pick a store from the checkbox suggestions or type a city/name.
 4. Tap the row's checkbox to start listening. The first time, Android asks for notification permission and the app registers the push token automatically.
 5. Use the duration control in the listener panel to choose the listener duration. Add more listeners and tick each checkbox to run them at the same time. Untick a row to stop it, use **Stop all** to stop every listener, and use the hamburger menu to edit, reorder, or delete saved listeners.

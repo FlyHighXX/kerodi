@@ -27,6 +27,8 @@ type Props = {
   records: RouteHistoryRecord[];
   from: string;
   to: string;
+  fromLocations?: string[];
+  toLocations?: string[];
   now: number;
   focusRecordId?: number | null;
   onClose: () => void;
@@ -46,6 +48,8 @@ export function FreeriderHistorySheet({
   records,
   from,
   to,
+  fromLocations = [],
+  toLocations = [],
   now,
   focusRecordId,
   onClose,
@@ -55,13 +59,18 @@ export function FreeriderHistorySheet({
   const focusedRecord =
     focusRecordId == null ? undefined : records.find((record) => record.id === focusRecordId);
   const focusMode = focusedRecord != null;
-  const [fromDraft, setFromDraft] = useState(focusedRecord?.fromCity ?? from);
-  const [toDraft, setToDraft] = useState(focusedRecord?.toCity ?? to);
+  const initialFromSelected = focusedRecord ? [focusedRecord.fromCity] : fromLocations;
+  const initialToSelected = focusedRecord ? [focusedRecord.toCity] : toLocations;
+  const [fromSelected, setFromSelected] = useState(initialFromSelected);
+  const [toSelected, setToSelected] = useState(initialToSelected);
+  const [fromDraft, setFromDraft] = useState(initialFromSelected.join(', ') || from);
+  const [toDraft, setToDraft] = useState(initialToSelected.join(', ') || to);
   const [expandedId, setExpandedId] = useState<number | null>(focusRecordId ?? null);
 
   const summary = useMemo(
-    () => buildPairPatternSummary(records, fromDraft, toDraft, now),
-    [fromDraft, now, records, toDraft],
+    () =>
+      buildPairPatternSummary(records, fromDraft, toDraft, now, fromSelected, toSelected),
+    [fromDraft, fromSelected, now, records, toDraft, toSelected],
   );
   const topPairs = useMemo(() => listTopPairs(records).slice(0, 8), [records]);
   const recent = useMemo(
@@ -176,14 +185,20 @@ export function FreeriderHistorySheet({
                 <View style={styles.inputRow}>
               <TextInput
                 value={fromDraft}
-                onChangeText={setFromDraft}
+                onChangeText={(value) => {
+                  setFromDraft(value);
+                  setFromSelected([]);
+                }}
                 placeholder={t('From')}
                 placeholderTextColor={theme.textSecondary}
                 style={[styles.input, { backgroundColor: theme.background, color: theme.text }]}
               />
               <TextInput
                 value={toDraft}
-                onChangeText={setToDraft}
+                onChangeText={(value) => {
+                  setToDraft(value);
+                  setToSelected([]);
+                }}
                 placeholder={t('To')}
                 placeholderTextColor={theme.textSecondary}
                 style={[styles.input, { backgroundColor: theme.background, color: theme.text }]}
@@ -245,6 +260,8 @@ export function FreeriderHistorySheet({
                     onPress={() => {
                       setFromDraft(pair.from);
                       setToDraft(pair.to);
+                      setFromSelected([]);
+                      setToSelected([]);
                     }}
                     style={({ pressed }) => [styles.pairRow, pressed && styles.pressed]}>
                     <ThemedText type="small">

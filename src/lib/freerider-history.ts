@@ -159,19 +159,32 @@ function bucketCounts(values: number[], label: (value: number) => string, total:
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
+function matchesHistoryLocation(
+  searchText: string,
+  query: string,
+  selected: readonly string[],
+) {
+  const selectedKeys = selected.map(foldText).filter(Boolean);
+  if (selectedKeys.length > 0) {
+    return selectedKeys.some((value) => searchText.includes(value));
+  }
+  const foldedQuery = foldText(query);
+  return !foldedQuery || searchText.includes(foldedQuery);
+}
+
 export function buildPairPatternSummary(
   records: RouteHistoryRecord[],
   fromQuery: string,
   toQuery: string,
   now: number,
+  fromLocations: readonly string[] = [],
+  toLocations: readonly string[] = [],
 ): PairPatternSummary {
-  const from = foldText(fromQuery);
-  const to = foldText(toQuery);
   const matching = records.filter(
     (record) =>
       record.countsTowardPatterns !== false &&
-      (!from || record.fromSearchText.includes(from)) &&
-      (!to || record.toSearchText.includes(to)),
+      matchesHistoryLocation(record.fromSearchText, fromQuery, fromLocations) &&
+      matchesHistoryLocation(record.toSearchText, toQuery, toLocations),
   );
   const discovered = matching.map((record) => record.discoveredAt);
   const total = discovered.length;
@@ -190,8 +203,8 @@ export function buildPairPatternSummary(
   );
 
   return {
-    from: fromQuery.trim(),
-    to: toQuery.trim(),
+    from: (fromLocations.length > 0 ? fromLocations.join(', ') : fromQuery).trim(),
+    to: (toLocations.length > 0 ? toLocations.join(', ') : toQuery).trim(),
     total,
     reappearances: matching.reduce((sum, record) => sum + (record.reappearanceCount ?? 0), 0),
     firstAt,
