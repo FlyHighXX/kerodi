@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FreeriderHistorySheet } from '@/components/freerider-history-sheet';
 import { FreeriderRouteLink } from '@/components/freerider-route-link';
-import { FreeriderWatchControl } from '@/components/freerider-watch-control';
+import { LocationSearchField } from '@/components/location-search-field';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -25,6 +25,7 @@ import {
   filterRoutes,
   formatDuration,
   formatLocalDateTime,
+  type FreerideLocation,
   type RouteOffer,
 } from '@/lib/freerider';
 import {
@@ -33,6 +34,7 @@ import {
   routeFromHistory,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
+import { loadFreeriderLocations } from '@/lib/freerider-locations';
 import { registerFreeriderScrollToTop } from '@/lib/freerider-scroll-to-top';
 import { useI18n } from '@/providers/locale-provider';
 
@@ -46,8 +48,19 @@ function formatClock(timestamp: number) {
 export default function FreeriderScreen() {
   const theme = useTheme();
   const { t } = useI18n();
-  const { fromQuery, toQuery } = useFreeriderFilters();
+  const {
+    fromQuery,
+    setFromQuery,
+    toQuery,
+    setToQuery,
+    fromLocations,
+    toLocations,
+    toggleFromLocation,
+    toggleToLocation,
+    clearLocations,
+  } = useFreeriderFilters();
   const { showUnavailable, showExpired, excludeNorway } = useFreeriderViewSettings();
+  const [locations, setLocations] = useState<FreerideLocation[]>([]);
   const [newOnly, setNewOnly] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyFocusId, setHistoryFocusId] = useState<number | null>(null);
@@ -60,6 +73,16 @@ export default function FreeriderScreen() {
       }),
     [],
   );
+
+  useEffect(() => {
+    let active = true;
+    void loadFreeriderLocations().then(({ locations: loaded }) => {
+      if (active) setLocations(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     routes,
@@ -124,10 +147,39 @@ export default function FreeriderScreen() {
   }, [activeIds, showExpired, showUnavailable, visibleHistory]);
   const filtered = useMemo(
     () => [
-      ...filterRoutes(activeRoutes, fromQuery, toQuery, newOnly, newIdSet, newIds, 'location'),
-      ...filterRoutes(inactiveRoutes, fromQuery, toQuery, newOnly, newIdSet, newIds),
+      ...filterRoutes(
+        activeRoutes,
+        fromQuery,
+        toQuery,
+        fromLocations,
+        toLocations,
+        newOnly,
+        newIdSet,
+        newIds,
+        'location',
+      ),
+      ...filterRoutes(
+        inactiveRoutes,
+        fromQuery,
+        toQuery,
+        fromLocations,
+        toLocations,
+        newOnly,
+        newIdSet,
+        newIds,
+      ),
     ],
-    [activeRoutes, fromQuery, inactiveRoutes, newIdSet, newIds, newOnly, toQuery],
+    [
+      activeRoutes,
+      fromLocations,
+      fromQuery,
+      inactiveRoutes,
+      newIdSet,
+      newIds,
+      newOnly,
+      toLocations,
+      toQuery,
+    ],
   );
   const hiddenInactive = useMemo(() => {
     let unavailable = 0;
@@ -152,9 +204,11 @@ export default function FreeriderScreen() {
     [historyById, newIdSet, openHistory],
   );
 
+  const fromLabel = fromLocations.length > 0 ? fromLocations.join(', ') : fromQuery;
+  const toLabel = toLocations.length > 0 ? toLocations.join(', ') : toQuery;
   const filterSummary = [
-    fromQuery ? t('From {{query}}', { query: fromQuery }) : null,
-    toQuery ? t('To {{query}}', { query: toQuery }) : null,
+    fromLabel ? t('From {{query}}', { query: fromLabel }) : null,
+    toLabel ? t('To {{query}}', { query: toLabel }) : null,
     excludeNorway ? t('NO excluded') : null,
   ]
     .filter(Boolean)
@@ -176,7 +230,34 @@ export default function FreeriderScreen() {
         </ThemedView>
       ) : null}
 
-      <FreeriderWatchControl from={fromQuery} to={toQuery} />
+      <ThemedView type="backgroundElement" style={styles.viewFilterCard}>
+        <View style={styles.rowBetween}>
+          <ThemedText type="smallBold">{t('Route filter')}</ThemedText>
+          {fromQuery || toQuery || fromLocations.length > 0 || toLocations.length > 0 ? (
+            <Pressable onPress={clearLocations} hitSlop={8}>
+              <ThemedText type="link">{t('Clear places')}</ThemedText>
+            </Pressable>
+          ) : null}
+        </View>
+        <LocationSearchField
+          label={t('FROM')}
+          value={fromQuery}
+          onChangeValue={setFromQuery}
+          locations={locations}
+          placeholder={t('e.g. Stockholm')}
+          selected={fromLocations}
+          onToggleSelected={toggleFromLocation}
+        />
+        <LocationSearchField
+          label={t('TO')}
+          value={toQuery}
+          onChangeValue={setToQuery}
+          locations={locations}
+          placeholder={t('e.g. Göteborg')}
+          selected={toLocations}
+          onToggleSelected={toggleToLocation}
+        />
+      </ThemedView>
 
       <ThemedView type="backgroundElement" style={styles.statusCard}>
         <View style={styles.rowBetween}>
@@ -288,10 +369,12 @@ export default function FreeriderScreen() {
 
       {historyVisible ? (
         <FreeriderHistorySheet
-          key={`${fromQuery}|${toQuery}|${historyFocusId ?? ''}`}
+          key={`${fromQuery}|${toQuery}|${fromLocations.join(',')}|${toLocations.join(',')}|${historyFocusId ?? ''}`}
           records={visibleHistory}
-          from={fromQuery}
-          to={toQuery}
+          from={fromLabel}
+          to={toLabel}
+          fromLocations={fromLocations}
+          toLocations={toLocations}
           now={lastUpdated ?? 0}
           focusRecordId={historyFocusId}
           onClose={closeHistory}
@@ -430,6 +513,11 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   workerBanner: {
+    padding: Spacing.two,
+    borderRadius: Spacing.three,
+  },
+  viewFilterCard: {
+    gap: Spacing.two,
     padding: Spacing.two,
     borderRadius: Spacing.three,
   },

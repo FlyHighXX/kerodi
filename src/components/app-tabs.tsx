@@ -15,14 +15,6 @@ export default function AppTabs() {
       backgroundColor={colors.background}
       indicatorColor={colors.backgroundElement}
       labelStyle={{ selected: { color: colors.text } }}>
-      <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>{t('Home')}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          src={require('@/assets/images/tabIcons/home.png')}
-          renderingMode="template"
-        />
-      </NativeTabs.Trigger>
-
       <NativeTabs.Trigger name="notes">
         <NativeTabs.Trigger.Label>{t('Notes')}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
@@ -48,6 +40,11 @@ export default function AppTabs() {
         })}>
         <NativeTabs.Trigger.Label>Freerider</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="car.fill" md="directions_car" />
+      </NativeTabs.Trigger>
+
+      <NativeTabs.Trigger name="listeners">
+        <NativeTabs.Trigger.Label>{t('Listeners')}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf="bell.fill" md="notifications_active" />
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="settings">

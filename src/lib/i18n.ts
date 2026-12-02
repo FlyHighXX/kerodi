@@ -156,6 +156,27 @@ const sv: Record<string, string> = {
   'e.g. Stockholm': 't.ex. Stockholm',
   'e.g. Göteborg': 't.ex. Göteborg',
   'Clear places': 'Rensa platser',
+  Listeners: 'Lyssnare',
+  'Saved listeners': 'Sparade lyssnare',
+  'Saved FROM/TO pairs that send background alerts. The route list filter is separate.':
+    'Sparade FRÅN/TILL-par som skickar bakgrundsaviseringar. Ruttfiltret är separat.',
+  'No saved listeners yet. Add one to start listening.':
+    'Inga sparade lyssnare än. Lägg till en för att börja lyssna.',
+  'Add listener': 'Lägg till lyssnare',
+  'Listening · {{time}}': 'Lyssnar · {{time}}',
+  'Not listening': 'Lyssnar inte',
+  Listen: 'Lyssna',
+  Hide: 'Dölj',
+  'Move up': 'Flytta upp',
+  'Move down': 'Flytta ner',
+  'Stop all': 'Stoppa alla',
+  'Any location': 'Valfri plats',
+  'Other active listeners': 'Andra aktiva lyssnare',
+  'Route filter': 'Ruttfilter',
+  'Worker connection, notifications, and route list options.':
+    'Worker-anslutning, aviseringar och alternativ för ruttlistan.',
+  'Notification permission is requested automatically when needed.':
+    'Aviseringsbehörighet begärs automatiskt vid behov.',
   'Route list': 'Ruttlista',
   'Available routes are sorted A–Z by pickup location, then return location. New detections stay pinned to the top.':
     'Tillgängliga rutter sorteras A–Ö efter upphämtningsplats och sedan återlämningsplats. Nya upptäckter ligger kvar högst upp.',

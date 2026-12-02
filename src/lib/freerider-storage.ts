@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
+  LEGACY_LISTENER_RULES_KEY,
+  LISTENER_RULES_KEY,
   LOCATIONS_CACHE_KEY,
   LOCATION_FILTERS_KEY,
   NEW_ROUTES_KEY,
@@ -10,11 +12,14 @@ import {
   VIEW_SETTINGS_KEY,
   WORKER_ALERTS_KEY,
   type FreerideLocation,
+  type FreeriderListenerRule,
 } from '@/lib/freerider';
 
 export type LocationFilters = {
   from: string;
   to: string;
+  fromLocations: string[];
+  toLocations: string[];
 };
 
 export type FreeriderViewSettings = {
@@ -114,16 +119,67 @@ export async function writeNotifiedRouteIds(ids: Iterable<number>) {
   await writeNumberSet(NOTIFIED_ROUTES_KEY, ids);
 }
 
+export function makeListenerRuleId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normalizeListenerRule(value: unknown): FreeriderListenerRule | null {
+  if (!value || typeof value !== 'object') return null;
+  const rule = value as Partial<FreeriderListenerRule>;
+  if (typeof rule.from !== 'string' || typeof rule.to !== 'string') return null;
+  return {
+    id: typeof rule.id === 'string' && rule.id ? rule.id : makeListenerRuleId(),
+    from: rule.from,
+    to: rule.to,
+  };
+}
+
+async function readRuleArray(key: string): Promise<FreeriderListenerRule[] | null> {
+  const parsed = await readJson(key);
+  if (!Array.isArray(parsed)) return null;
+  return parsed
+    .map(normalizeListenerRule)
+    .filter((rule): rule is FreeriderListenerRule => !!rule);
+}
+
+export async function readListenerRules(): Promise<FreeriderListenerRule[]> {
+  const current = await readRuleArray(LISTENER_RULES_KEY);
+  if (current !== null) return current;
+  return (await readRuleArray(LEGACY_LISTENER_RULES_KEY)) ?? [];
+}
+
+export async function writeListenerRules(rules: FreeriderListenerRule[]) {
+  try {
+    await AsyncStorage.setItem(LISTENER_RULES_KEY, JSON.stringify(rules));
+  } catch {}
+}
+
+function normalizeLocationList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const normalized = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(normalized)];
+}
+
 export async function readLocationFilters(): Promise<LocationFilters> {
   const parsed = await readJson(LOCATION_FILTERS_KEY);
   if (parsed && typeof parsed === 'object') {
-    const value = parsed as { from?: unknown; to?: unknown };
+    const value = parsed as {
+      from?: unknown;
+      to?: unknown;
+      fromLocations?: unknown;
+      toLocations?: unknown;
+    };
     return {
       from: typeof value.from === 'string' ? value.from : '',
       to: typeof value.to === 'string' ? value.to : '',
+      fromLocations: normalizeLocationList(value.fromLocations),
+      toLocations: normalizeLocationList(value.toLocations),
     };
   }
-  return { from: '', to: '' };
+  return { from: '', to: '', fromLocations: [], toLocations: [] };
 }
 
 export async function readPollSeconds(): Promise<number | null> {
@@ -143,9 +199,17 @@ export async function writePollSeconds(seconds: number) {
   } catch {}
 }
 
-export async function writeLocationFilters({ from, to }: LocationFilters) {
+export async function writeLocationFilters({
+  from,
+  to,
+  fromLocations,
+  toLocations,
+}: LocationFilters) {
   try {
-    await AsyncStorage.setItem(LOCATION_FILTERS_KEY, JSON.stringify({ from, to }));
+    await AsyncStorage.setItem(
+      LOCATION_FILTERS_KEY,
+      JSON.stringify({ from, to, fromLocations, toLocations }),
+    );
   } catch {}
 }
 

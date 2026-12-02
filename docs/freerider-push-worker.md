@@ -22,7 +22,7 @@ The worker listens on `0.0.0.0:8787` and exposes:
 | `GET` | `/routes` | — | Cached normalized feed only; bootstraps once if the worker has never fetched |
 | `GET` | `/locations` | — | Worker-owned store list; fetches Hertz at most once per locations TTL |
 | `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for pull-to-refresh |
-| `POST` | `/` | `{ token, from, to }` | Legacy preferences ack from Settings; does not start a listener |
+| `POST` | `/` | `{ token, from, to }` | Legacy preferences ack from older app builds; does not start a listener |
 | `POST` | `/start` | `{ token, from, to, durationMinutes, excludeCountry? }` | Start a listener with a fresh baseline |
 | `POST` | `/stop` | `{ token, id }` | Stop one listener |
 | `GET` | `/history?since=<ms>` | — | Worker-owned history; returns records updated at or after `since`, or all records when omitted |
@@ -73,7 +73,7 @@ A route that disappears and later returns sends **Freerider route available agai
 
 The app starts with `http://100.77.0.70:8787` pre-filled in **Settings → Worker connection**, and any override is saved on the device. Tailscale must be connected on the device running the app; no worker token is needed. A build-time `EXPO_PUBLIC_FREERIDER_PUSH_ENDPOINT` can replace that default for custom builds.
 
-The Freerider tab reads cached `/routes`; tab focus and filter toggles only re-filter the local list. Pull-to-refresh uses the throttled `/poll-now` endpoint, so the device never makes its own hertzfreerider request. The visible **Updated** time comes from the worker's `fetchedAt` (the last real Hertz fetch), so cache reads and throttled checks do not move it. Route lists and location suggestions use Swedish alphabet ordering, with Å, Ä, and Ö after Z. The store list comes from worker-owned `/locations` and is cached on device for seven days; Settings reuses that same cache instead of fetching directly. Open **Settings → Traffic log** for a realtime view of app, worker, and Hertz traffic.
+The Freerider tab reads cached `/routes`; tab focus and filter toggles only re-filter the local list. Pull-to-refresh uses the throttled `/poll-now` endpoint, so the device never makes its own hertzfreerider request. The visible **Updated** time comes from the worker's `fetchedAt` (the last real Hertz fetch), so cache reads and throttled checks do not move it. Route lists and location suggestions use Swedish alphabet ordering, with Å, Ä, and Ö after Z. The store list comes from worker-owned `/locations` and is cached on device for seven days; the Freerider route filter and Listeners editor reuse that same cache instead of fetching directly. Open **Settings → Traffic log** for a realtime view of app, worker, and Hertz traffic.
 
 Use a Tailscale address when the app is not on the same LAN as the worker. In this setup, the worker and Jenkins share one host:
 
@@ -87,10 +87,10 @@ Use `Test` in Settings to check the connection. Saved addresses work across buil
 In the app:
 
 1. Open **Settings → Worker connection**; the worker URL is already filled in. Tap **Save** to keep it, or change it first.
-2. Set From/To filters in Settings.
-3. On the Freerider tab, tap **Start** next to the hidden duration control. The first time, Android asks for notification permission and the app registers the push token automatically.
-4. Use `1h ▾` to choose the listener duration.
-5. Tap **listening** to see and stop active listeners.
+2. On the **Freerider** tab, set the inline FROM/TO route filter. Tick several stores to match any of them within each field. This only changes the visible route list.
+3. Open the **Listeners** tab, tap **Add listener**, and set FROM/TO inline. Pick a store from the checkbox suggestions or type a city/name.
+4. Tap the row's checkbox to start listening. The first time, Android asks for notification permission and the app registers the push token automatically.
+5. Use the duration control in the listener panel to choose the listener duration. Add more listeners and tick each checkbox to run them at the same time. Untick a row to stop it, use **Stop all** to stop every listener, and use the hamburger menu to edit, reorder, or delete saved listeners.
 
 Starting a listener saves a baseline of current route IDs, so existing routes do not trigger an immediate new-route alert. If one of those routes later leaves and returns, it does trigger an available-again alert. The listener expires automatically when its duration ends.
 
