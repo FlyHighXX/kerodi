@@ -18,7 +18,7 @@ The worker listens on `0.0.0.0:8787` and exposes:
 
 | Method | Path | Body | Purpose |
 |---|---|---|---|
-| `GET` | `/health` | — | Health check |
+| `GET` | `/health` | — | Health check; includes worker and host memory when available |
 | `GET` | `/routes` | — | Cached normalized feed only; bootstraps once if the worker has never fetched |
 | `GET` | `/locations` | — | Worker-owned store list; fetches Hertz at most once per locations TTL |
 | `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for pull-to-refresh |
@@ -30,6 +30,8 @@ The worker listens on `0.0.0.0:8787` and exposes:
 | `GET` | `/logs?since=<id>` | — | Sanitized host/worker/Hertz traffic events for the Settings log view |
 | `GET` | `/worker-alerts` | — | Watchdog alert state and registered device count |
 | `POST` | `/worker-alerts` | `{ token, enabled }` | Register or remove this device's worker-down push token |
+
+`GET /health` returns the active session count plus a `memory` block. `workerRssMiB` and `workerHeapUsedMiB` come from the worker process; `hostTotalMiB` and `hostAvailableMiB` come from `/proc/meminfo` when the host exposes it. **Settings → Worker connection → Test** displays the worker RSS and host RAM, which makes it possible to check the 8 GB host without opening a shell. The watchdog health request uses the same endpoint and records the worker and host figures in the shared traffic log.
 
 All fetches — scheduled polls, Start baselines, and pull-to-refresh — share one throttle of `ROUTE_REFRESH_SECONDS` (default 60s). Normal app reads use `/routes` and do not fetch hertzfreerider. Scheduled polls add ±10% jitter. Feed errors back off exponentially up to `MAX_BACKOFF_SECONDS` (default 600s), and `Retry-After` is honoured. With one active listener this is about 1,440 hertz requests/day instead of 8,640.
 

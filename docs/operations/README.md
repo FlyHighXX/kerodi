@@ -243,6 +243,8 @@ curl -fsS http://100.77.0.70:8787/health
 curl -sS -o /dev/null -w '%{http_code}\n' http://100.77.0.70:8080
 ```
 
+The `/health` response includes `memory.workerRssMiB`, `workerHeapUsedMiB`, `hostTotalMiB`, and `hostAvailableMiB`. Use `free -h` on the host for swap and cache details, and check `dmesg -T` for OOM kills.
+
 From a device outside the Tailnet:
 
 ```bash

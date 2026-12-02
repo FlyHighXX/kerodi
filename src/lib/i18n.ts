@@ -136,6 +136,8 @@ const sv: Record<string, string> = {
   'Could not reset the worker URL.': 'Kunde inte återställa worker-URL:en.',
   'Save the URL before testing it.': 'Spara URL:en innan du testar den.',
   'Worker reachable.': 'Workern är nåbar.',
+  'Worker RAM: {{used}}': 'Worker-RAM: {{used}}',
+  'Host RAM: {{available}} free of {{total}}': 'Värdens RAM: {{available}} ledigt av {{total}}',
   'Worker unreachable — showing cached routes':
     'Arbetaren kan inte nås — visar sparade rutter',
   'Could not reach the worker. Check the URL and network.':

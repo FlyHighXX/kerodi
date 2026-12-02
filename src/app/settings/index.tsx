@@ -11,7 +11,11 @@ import { useFreeriderFilters } from '@/hooks/use-freerider-filters';
 import { useFreeriderViewSettings } from '@/hooks/use-freerider-view-settings';
 import { matchesLocationQuery, type FreerideLocation } from '@/lib/freerider';
 import { loadFreeriderLocations } from '@/lib/freerider-locations';
-import { checkWorkerHealth, setWorkerAlertRegistration } from '@/lib/freerider-sessions';
+import {
+  checkWorkerHealth,
+  setWorkerAlertRegistration,
+  type WorkerHealthMemory,
+} from '@/lib/freerider-sessions';
 import {
   readWorkerAlertsEnabled,
   writeWorkerAlertsEnabled,
@@ -44,6 +48,7 @@ export default function SettingsScreen() {
   const [workerUrlBusy, setWorkerUrlBusy] = useState(false);
   const [workerUrlError, setWorkerUrlError] = useState<string | null>(null);
   const [workerTestResult, setWorkerTestResult] = useState<string | null>(null);
+  const [workerMemory, setWorkerMemory] = useState<WorkerHealthMemory | null>(null);
   const [workerAlertsEnabled, setWorkerAlertsEnabled] = useState(false);
   const [workerAlertsBusy, setWorkerAlertsBusy] = useState(false);
   const [workerAlertsError, setWorkerAlertsError] = useState<string | null>(null);
@@ -121,6 +126,7 @@ export default function SettingsScreen() {
     setWorkerUrlBusy(true);
     setWorkerUrlError(null);
     setWorkerTestResult(null);
+    setWorkerMemory(null);
     try {
       const saved = await writeWorkerUrl(workerUrlDraft);
       setWorkerUrlDraft(saved);
@@ -136,6 +142,7 @@ export default function SettingsScreen() {
     setWorkerUrlBusy(true);
     setWorkerUrlError(null);
     setWorkerTestResult(null);
+    setWorkerMemory(null);
     try {
       await writeWorkerUrl('');
       const fallback = defaultWorkerUrl();
@@ -156,13 +163,15 @@ export default function SettingsScreen() {
     }
     setWorkerUrlBusy(true);
     setWorkerTestResult(null);
+    setWorkerMemory(null);
     try {
-      const ok = await checkWorkerHealth();
+      const health = await checkWorkerHealth();
       setWorkerTestResult(
-        ok
+        health
           ? t('Worker reachable.')
           : t('Could not reach the worker. Check the URL and network.'),
       );
+      setWorkerMemory(health?.memory ?? null);
     } finally {
       setWorkerUrlBusy(false);
     }
@@ -294,6 +303,26 @@ export default function SettingsScreen() {
                 {workerTestResult}
               </ThemedText>
             ) : null}
+            {workerMemory ? (
+              <View style={styles.workerMemory}>
+                {workerMemory.workerRssMiB !== null ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {t('Worker RAM: {{used}}', {
+                      used: formatMemory(workerMemory.workerRssMiB),
+                    })}
+                  </ThemedText>
+                ) : null}
+                {workerMemory.hostAvailableMiB !== null &&
+                workerMemory.hostTotalMiB !== null ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {t('Host RAM: {{available}} free of {{total}}', {
+                      available: formatMemory(workerMemory.hostAvailableMiB),
+                      total: formatMemory(workerMemory.hostTotalMiB),
+                    })}
+                  </ThemedText>
+                ) : null}
+              </View>
+            ) : null}
           </ThemedView>
 
           <ThemedView type="backgroundElement" style={styles.card}>
@@ -328,6 +357,10 @@ export default function SettingsScreen() {
       </SafeAreaView>
     </ThemedView>
   );
+}
+
+function formatMemory(mib: number) {
+  return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GB` : `${Math.round(mib)} MB`;
 }
 
 function ToggleRow({
@@ -483,6 +516,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.three,
+  },
+  workerMemory: {
+    gap: Spacing.half,
   },
   toggleRow: {
     flexDirection: 'row',

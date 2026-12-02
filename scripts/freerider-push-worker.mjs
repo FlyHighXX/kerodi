@@ -79,6 +79,25 @@ function clampMinutes(value) {
   return Math.min(60 * 24, Math.max(1, Number.isFinite(number) ? Math.round(number) : 60));
 }
 
+/** Worker and host memory snapshot for /health. Host fields need /proc/meminfo. */
+async function readMemorySnapshot() {
+  const usage = process.memoryUsage();
+  const snapshot = {
+    workerRssMiB: Math.round(usage.rss / (1024 * 1024)),
+    workerHeapUsedMiB: Math.round(usage.heapUsed / (1024 * 1024)),
+    hostTotalMiB: null,
+    hostAvailableMiB: null,
+  };
+  try {
+    const meminfo = await readFile('/proc/meminfo', 'utf8');
+    const total = /^MemTotal:\s+(\d+)\s+kB/m.exec(meminfo);
+    const available = /^MemAvailable:\s+(\d+)\s+kB/m.exec(meminfo);
+    if (total) snapshot.hostTotalMiB = Math.round(Number(total[1]) / 1024);
+    if (available) snapshot.hostAvailableMiB = Math.round(Number(available[1]) / 1024);
+  } catch {}
+  return snapshot;
+}
+
 /** Bounded, sanitized shared log for host/worker traffic only. */
 function recordTraffic(entry) {
   const record = {
@@ -1017,8 +1036,13 @@ const server = createServer(async (request, response) => {
 
     if (request.method === 'GET' && url.pathname === '/health') {
       const sessionCount = (await readSessions()).length;
-      logDetail = `${sessionCount} session(s)`;
-      sendJson(response, 200, { ok: true, sessions: sessionCount });
+      const memory = await readMemorySnapshot();
+      const hostMemory =
+        memory.hostAvailableMiB === null
+          ? ''
+          : ` · host ${memory.hostAvailableMiB} MB free`;
+      logDetail = `${sessionCount} session(s) · worker ${memory.workerRssMiB} MB${hostMemory}`;
+      sendJson(response, 200, { ok: true, sessions: sessionCount, memory });
       return;
     }
 
