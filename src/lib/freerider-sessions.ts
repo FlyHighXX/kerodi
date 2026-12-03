@@ -10,7 +10,7 @@ import {
   recordLocalTraffic,
   type WorkerTrafficEntry,
 } from '@/lib/freerider-traffic-log';
-import { readWorkerUrl } from '@/lib/freerider-worker-url';
+import { readWorkerToken, readWorkerUrl } from '@/lib/freerider-worker-url';
 import { translate } from '@/lib/i18n';
 
 const CACHE_KEY = 'kerodi.freerider.sessions.v1';
@@ -105,6 +105,7 @@ async function workerFetch<T>(path: string, options?: WorkerFetchOptions) {
   try {
     const endpoint = await readWorkerUrl();
     if (!endpoint) throw new Error(translate('Set the worker URL in Settings first.'));
+    const workerToken = await readWorkerToken();
 
     const response = await fetch(`${endpoint}${path}`, {
       method,
@@ -113,6 +114,7 @@ async function workerFetch<T>(path: string, options?: WorkerFetchOptions) {
         ...(options?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         'X-Kerodi-Request-Id': requestId,
         'X-Kerodi-Client': 'app',
+        ...(workerToken ? { 'X-Kerodi-Worker-Token': workerToken } : {}),
       },
       ...(options?.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       signal: controller.signal,

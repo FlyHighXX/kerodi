@@ -8,7 +8,7 @@
  * directly, so all public traffic originates from this one host.
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname } from 'node:path';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
@@ -30,6 +30,7 @@ const SESSIONS_FILE = process.env.SESSIONS_FILE ?? './.freerider-sessions.json';
 const HISTORY_FILE = process.env.HISTORY_FILE ?? './.freerider-history.json';
 const CONTROL_HOST = process.env.CONTROL_HOST ?? '0.0.0.0';
 const CONTROL_PORT = Number(process.env.CONTROL_PORT ?? 8787);
+const WORKER_TOKEN = (process.env.WORKER_TOKEN ?? process.env.KERODI_WORKER_TOKEN ?? '').trim();
 const TRAFFIC_LOG_FILE = process.env.TRAFFIC_LOG_FILE ?? './.freerider-traffic-log.json';
 const STATE_DIR = dirname(TRAFFIC_LOG_FILE);
 const PID_FILE = process.env.WORKER_PID_FILE ?? `${STATE_DIR}/freerider-worker.pid`;
@@ -969,7 +970,7 @@ function sendJson(response, status, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id, X-Kerodi-Client',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id, X-Kerodi-Client, X-Kerodi-Worker-Token',
   });
   response.end(body);
 }
@@ -979,6 +980,23 @@ function requestIdFor(request) {
   return typeof header === 'string' && header.length > 0
     ? header.slice(0, 64)
     : randomUUID().slice(0, 12);
+}
+
+function safeTokenEqual(left, right) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function isAuthorized(request) {
+  if (!WORKER_TOKEN) return true;
+  const header = request.headers['x-kerodi-worker-token'];
+  const authorization = request.headers['authorization'];
+  const bearer = typeof authorization === 'string' && authorization.startsWith('Bearer ')
+    ? authorization.slice('Bearer '.length)
+    : '';
+  const token = typeof header === 'string' ? header.trim() : bearer.trim();
+  return token.length > 0 && safeTokenEqual(token, WORKER_TOKEN);
 }
 
 const server = createServer(async (request, response) => {
@@ -1019,6 +1037,12 @@ const server = createServer(async (request, response) => {
   try {
     if (request.method === 'OPTIONS') {
       sendJson(response, 204, {});
+      return;
+    }
+
+    if (!isAuthorized(request)) {
+      logFailure = true;
+      sendJson(response, 401, { error: 'Unauthorized' });
       return;
     }
 

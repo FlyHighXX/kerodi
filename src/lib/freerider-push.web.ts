@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { readWorkerUrl } from '@/lib/freerider-worker-url';
+import { readWorkerToken, readWorkerUrl } from '@/lib/freerider-worker-url';
 
 export const FREERIDER_NOTIFICATION_CHANNEL = 'freerider';
 
@@ -14,10 +14,13 @@ function urlBase64ToUint8Array(value: string) {
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
-async function readWebPushPublicKey(workerUrl: string) {
+async function readWebPushPublicKey(workerUrl: string, workerToken: string) {
   try {
     const response = await fetch(`${workerUrl}${VAPID_PUBLIC_KEY_PATH}`, {
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        ...(workerToken ? { 'X-Kerodi-Worker-Token': workerToken } : {}),
+      },
     });
     if (!response.ok) return null;
     const payload = (await response.json()) as { publicKey?: unknown };
@@ -66,7 +69,8 @@ export async function registerFreeriderPushToken() {
   if (!subscription) {
     const workerUrl = await readWorkerUrl();
     if (!workerUrl) return null;
-    const publicKey = await readWebPushPublicKey(workerUrl);
+    const workerToken = await readWorkerToken();
+    const publicKey = await readWebPushPublicKey(workerUrl, workerToken);
     if (!publicKey) return null;
 
     subscription = await registration.pushManager.subscribe({

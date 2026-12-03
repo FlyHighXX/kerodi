@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { WORKER_URL_KEY } from '@/lib/freerider';
+import { WORKER_TOKEN_KEY, WORKER_URL_KEY } from '@/lib/freerider';
 
 const DEFAULT_WORKER_URL = 'http://100.77.0.70:8787';
 const configuredEndpoint = process.env.EXPO_PUBLIC_FREERIDER_PUSH_ENDPOINT?.trim();
@@ -45,6 +45,26 @@ export async function writeWorkerUrl(value: string) {
       await AsyncStorage.setItem(WORKER_URL_KEY, normalized);
     } else {
       await AsyncStorage.removeItem(WORKER_URL_KEY);
+    }
+  } catch {}
+  return normalized;
+}
+
+export async function readWorkerToken() {
+  try {
+    return (await AsyncStorage.getItem(WORKER_TOKEN_KEY))?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export async function writeWorkerToken(value: string) {
+  const normalized = value.trim();
+  try {
+    if (normalized) {
+      await AsyncStorage.setItem(WORKER_TOKEN_KEY, normalized);
+    } else {
+      await AsyncStorage.removeItem(WORKER_TOKEN_KEY);
     }
   } catch {}
   return normalized;
