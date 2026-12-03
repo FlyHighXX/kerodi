@@ -51,10 +51,12 @@ export async function writeWorkerUrl(value: string) {
 }
 
 export async function readWorkerToken() {
+  const configuredToken = process.env.EXPO_PUBLIC_FREERIDER_WORKER_TOKEN?.trim() ?? '';
   try {
-    return (await AsyncStorage.getItem(WORKER_TOKEN_KEY))?.trim() ?? '';
+    const stored = await AsyncStorage.getItem(WORKER_TOKEN_KEY);
+    return stored?.trim() || configuredToken;
   } catch {
-    return '';
+    return configuredToken;
   }
 }
 
