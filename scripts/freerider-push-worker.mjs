@@ -193,7 +193,7 @@ async function writeWorkerAlerts(state) {
 }
 
 async function updateAlertToken(token, enabled) {
-  const cleanToken = typeof token === 'string' ? token.trim().slice(0, 256) : '';
+  const cleanToken = typeof token === 'string' ? token.trim().slice(0, 8192) : '';
   if (!cleanToken) throw new Error('token is required');
   const state = await readWorkerAlerts();
   const tokens = enabled
