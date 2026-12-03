@@ -13,10 +13,11 @@ import { createServer } from 'node:http';
 import { dirname } from 'node:path';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 
+import { sendPushNotification, webPushPublicKey } from './lib/push-sender.mjs';
+
 const API_URL = 'https://hertzfreerider.se/api/transport-routes/';
 const LOCATIONS_URL = 'https://hertzfreerider.se/api/locations/';
 const SITE_URL = 'https://hertzfreerider.se/';
-const EXPO_PUSH_URL = process.env.EXPO_PUSH_URL ?? 'https://api.expo.dev/v2/push/send';
 const DEFAULT_POLL_SECONDS = clampSeconds(process.env.POLL_SECONDS ?? 60);
 const ROUTE_REFRESH_SECONDS = clampSeconds(process.env.ROUTE_REFRESH_SECONDS ?? DEFAULT_POLL_SECONDS);
 const DEFAULT_LOCATIONS_REFRESH_SECONDS = 7 * 24 * 60 * 60;
@@ -813,28 +814,19 @@ async function sendPush(token, matches, kind = 'new') {
       : `${first.pickupName} → ${first.returnName} and ${matches.length - 1} more`;
   const body = availableAgain ? `Back: ${summary}` : summary;
 
-  const response = await fetch(EXPO_PUSH_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      to: token,
-      title,
-      body,
-      sound: 'default',
-      channelId: 'freerider',
-      data: {
-        routeId: first.id,
-        url: buildRouteUrl(),
-        matchCount: matches.length,
-        kind,
-      },
-    }),
+  return sendPushNotification({
+    token,
+    title,
+    body,
+    sound: 'default',
+    channelId: 'freerider',
+    data: {
+      routeId: first.id,
+      url: buildRouteUrl(),
+      matchCount: matches.length,
+      kind,
+    },
   });
-
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.errors?.length) {
-    throw new Error(`Expo push failed: ${JSON.stringify(payload.errors ?? response.status)}`);
-  }
 }
 
 function addToGroup(grouped, token, route) {
@@ -848,12 +840,12 @@ async function sendGroups(grouped, kind) {
     const matches = [...routeMap.values()];
     const startedAt = Date.now();
     try {
-      await sendPush(token, matches, kind);
+      const provider = await sendPush(token, matches, kind);
       const suffix = kind === 'available-again' ? ' available again' : ' new';
       console.log(`Sent alert for ${matches.length}${suffix} route(s).`);
       recordTraffic({
         from: 'worker',
-        to: 'expo',
+        to: provider,
         event: `Push ${kind}`,
         status: 'success',
         detail: `${matches.length} route(s)`,
@@ -864,7 +856,7 @@ async function sendGroups(grouped, kind) {
       console.error(`Push failed: ${message}`);
       recordTraffic({
         from: 'worker',
-        to: 'expo',
+        to: 'push',
         event: `Push ${kind}`,
         status: 'failure',
         detail: message,
@@ -977,7 +969,7 @@ function sendJson(response, status, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id, X-Kerodi-Client',
   });
   response.end(body);
 }
@@ -1033,6 +1025,11 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
     urlPath = url.pathname;
     const body = request.method === 'POST' ? await readBody(request) : {};
+
+    if (request.method === 'GET' && url.pathname === '/web-push/public-key') {
+      sendJson(response, 200, { ok: Boolean(webPushPublicKey()), publicKey: webPushPublicKey() || null });
+      return;
+    }
 
     if (request.method === 'GET' && url.pathname === '/health') {
       const sessionCount = (await readSessions()).length;

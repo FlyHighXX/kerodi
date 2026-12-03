@@ -6,12 +6,12 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 
+import { sendPushNotification } from './lib/push-sender.mjs';
+
 const RUN_DIR = process.env.KERODI_RUN_DIR ?? `${process.env.HOME ?? '.'}/.kerodi`;
 const ALERTS_FILE =
   process.env.WORKER_ALERTS_FILE ?? `${RUN_DIR}/worker-alerts.json`;
 const LOG_FILE = process.env.WORKER_ALERTS_LOG_FILE ?? `${RUN_DIR}/worker-alerts.log`;
-const EXPO_PUSH_URL = process.env.EXPO_PUSH_URL ?? 'https://api.expo.dev/v2/push/send';
-
 function emptyState() {
   return { tokens: [], downSince: null, notifiedDown: false };
 }
@@ -46,30 +46,15 @@ async function appendLog(message) {
 }
 
 async function sendPush(token, title, body, kind) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const response = await fetch(EXPO_PUSH_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        to: token,
-        title,
-        body,
-        sound: 'default',
-        channelId: 'worker',
-        data: { kind },
-      }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || payload.errors?.length) {
-      throw new Error(`Expo push failed: ${JSON.stringify(payload.errors ?? response.status)}`);
-    }
-    return true;
-  } finally {
-    clearTimeout(timer);
-  }
+  await sendPushNotification({
+    token,
+    title,
+    body,
+    sound: 'default',
+    channelId: 'worker',
+    data: { kind },
+  });
+  return true;
 }
 
 async function notify(state, title, body, kind) {
