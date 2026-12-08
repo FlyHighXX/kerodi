@@ -33,6 +33,7 @@ export type WorkerTrafficLogCall = {
   entries: number;
   responseBytes: number;
   heapDeltaBytes: number;
+  heapEstimated: boolean;
   durationMs: number;
 };
 
@@ -206,6 +207,7 @@ export function normalizeWorkerTrafficStats(value: unknown): WorkerTrafficStats 
         entries: Math.max(0, Math.floor(finiteNumber(call.entries) ?? 0)),
         responseBytes: Math.max(0, Math.floor(finiteNumber(call.responseBytes) ?? 0)),
         heapDeltaBytes: Math.max(0, Math.floor(finiteNumber(call.heapDeltaBytes) ?? 0)),
+        heapEstimated: call.heapEstimated === true,
         durationMs: Math.max(0, Math.floor(finiteNumber(call.durationMs) ?? 0)),
       };
     }

@@ -185,8 +185,8 @@ const sv: Record<string, string> = {
   'Hide stats': 'Dölj statistik',
   OK: 'OK',
   Errors: 'Fel',
-  'Last log read: {{entries}} rows · {{response}} response · +{{heap}} heap · {{duration}} ms':
-    'Senaste loggläsning: {{entries}} rader · {{response}} svar · +{{heap}} heap · {{duration}} ms',
+  'Last log read: {{entries}} rows · {{response}} response · {{heap}} heap · {{duration}} ms':
+    'Senaste loggläsning: {{entries}} rader · {{response}} svar · {{heap}} heap · {{duration}} ms',
   'Waiting for the next log read to measure memory.':
     'Väntar på nästa loggläsning för att mäta minne.',
   'Log buffer: {{entries}}/{{limit}} rows · {{size}} · ~{{average}}/row':

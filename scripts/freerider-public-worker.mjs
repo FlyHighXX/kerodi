@@ -12,8 +12,18 @@ const LAST_PROCESSED_KEY = 'lastProcessedFetchAt';
 const FIRST_POLL_KEY = 'firstPollWithSessions';
 const TRAFFIC_LOG_KEY = 'traffic-log';
 const TRAFFIC_LOG_LIMIT = 500;
+const TRAFFIC_STATS_KEY = 'traffic-stats-v1';
+const TRAFFIC_STATS_DAYS = 30;
+const TRAFFIC_STATS_MAX_EVENTS = 40;
+const TRAFFIC_STATS_TIMEZONE = 'Europe/Stockholm';
 const DEFAULT_POLL_SECONDS = 60;
 const DEFAULT_DURATION_MINUTES = 60;
+const TRAFFIC_DAY_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: TRAFFIC_STATS_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -22,14 +32,18 @@ const CORS_HEADERS = {
     'Content-Type, X-Kerodi-Request-Id, X-Kerodi-Client, X-Kerodi-Worker-Token, Authorization',
 };
 
-function json(status, payload) {
-  return new Response(JSON.stringify(payload), {
+function jsonBody(status, body) {
+  return new Response(body, {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       ...CORS_HEADERS,
     },
   });
+}
+
+function json(status, payload) {
+  return jsonBody(status, JSON.stringify(payload));
 }
 
 function clampSeconds(value) {
@@ -122,9 +136,122 @@ async function writeJsonKv(env, key, value) {
   await env.kerodi_freerider.put(key, JSON.stringify(value));
 }
 
+function emptyTrafficStats() {
+  return { version: 1, days: {} };
+}
+
+function emptyTrafficStatsDay() {
+  return { total: 0, success: 0, failure: 0, skipped: 0, events: {} };
+}
+
+function trafficDayKey(at) {
+  const parts = TRAFFIC_DAY_FORMATTER.formatToParts(new Date(at));
+  const value = (type) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+function lastTrafficDayKeys(count, now = Date.now()) {
+  const today = trafficDayKey(now);
+  const [year, month, day] = today.split('-').map(Number);
+  const keys = [];
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const date = new Date(Date.UTC(year, month - 1, day - offset, 12));
+    keys.push(trafficDayKey(date.getTime()));
+  }
+  return keys;
+}
+
+function pruneTrafficStats(stats, now = Date.now()) {
+  const oldest = lastTrafficDayKeys(TRAFFIC_STATS_DAYS, now)[0];
+  for (const day of Object.keys(stats.days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < oldest) delete stats.days[day];
+  }
+}
+
+function normalizeTrafficStats(value) {
+  const days = {};
+  const sourceDays =
+    value &&
+    typeof value === 'object' &&
+    value.days &&
+    typeof value.days === 'object' &&
+    !Array.isArray(value.days)
+      ? value.days
+      : {};
+  for (const [day, raw] of Object.entries(sourceDays)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      continue;
+    }
+    const success = Math.max(0, Math.floor(Number(raw.success) || 0));
+    const failure = Math.max(0, Math.floor(Number(raw.failure) || 0));
+    const skipped = Math.max(0, Math.floor(Number(raw.skipped) || 0));
+    const events = {};
+    if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
+      for (const [event, count] of Object.entries(raw.events).slice(0, TRAFFIC_STATS_MAX_EVENTS)) {
+        const eventCount = Math.max(0, Math.floor(Number(count) || 0));
+        if (eventCount > 0) events[String(event).slice(0, 120)] = eventCount;
+      }
+    }
+    days[day] = {
+      total: Math.max(success + failure + skipped, Math.floor(Number(raw.total) || 0)),
+      success,
+      failure,
+      skipped,
+      events,
+    };
+  }
+  return { version: 1, days };
+}
+
+function updateTrafficStats(stats, entry, { prune = true } = {}) {
+  const day = trafficDayKey(entry.at ?? Date.now());
+  const bucket = stats.days[day] ?? emptyTrafficStatsDay();
+  bucket.total += 1;
+  if (entry.status === 'failure') bucket.failure += 1;
+  else if (entry.status === 'skipped') bucket.skipped += 1;
+  else bucket.success += 1;
+  const event = String(entry.event || 'Unknown').slice(0, 120);
+  bucket.events[event] = (bucket.events[event] ?? 0) + 1;
+  if (Object.keys(bucket.events).length > TRAFFIC_STATS_MAX_EVENTS) {
+    bucket.events = Object.fromEntries(
+      Object.entries(bucket.events)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, TRAFFIC_STATS_MAX_EVENTS),
+    );
+  }
+  stats.days[day] = bucket;
+  if (prune) pruneTrafficStats(stats);
+}
+
+function buildTrafficStats(stats, logs, now = Date.now(), logBytes = 0) {
+  const days = lastTrafficDayKeys(7, now).map((day) => {
+    const bucket = stats.days[day] ?? emptyTrafficStatsDay();
+    return { day, ...bucket, events: { ...bucket.events } };
+  });
+  return {
+    generatedAt: now,
+    timezone: TRAFFIC_STATS_TIMEZONE,
+    today: days[days.length - 1],
+    days,
+    log: {
+      entries: logs.length,
+      limit: TRAFFIC_LOG_LIMIT,
+      bytes: logBytes,
+      averageBytes: logs.length ? Math.round(logBytes / logs.length) : 0,
+    },
+    lastCall: null,
+  };
+}
+
 async function recordTraffic(env, entry) {
   try {
-    const logs = await readJsonKv(env, TRAFFIC_LOG_KEY, []);
+    const tracksHertz = entry.to === 'hertzfreerider';
+    const [logs, statsValue] = await Promise.all([
+      readJsonKv(env, TRAFFIC_LOG_KEY, []),
+      tracksHertz
+        ? readJsonKv(env, TRAFFIC_STATS_KEY, emptyTrafficStats())
+        : Promise.resolve(null),
+    ]);
     const previous = Array.isArray(logs) ? logs : [];
     const latestId = previous.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
     const record = {
@@ -139,7 +266,23 @@ async function recordTraffic(env, entry) {
       durationMs: entry.durationMs || undefined,
       httpStatus: entry.httpStatus || undefined,
     };
-    await writeJsonKv(env, TRAFFIC_LOG_KEY, [...previous, record].slice(-TRAFFIC_LOG_LIMIT));
+    const writes = [
+      writeJsonKv(env, TRAFFIC_LOG_KEY, [...previous, record].slice(-TRAFFIC_LOG_LIMIT)),
+    ];
+    if (tracksHertz) {
+      const stats = normalizeTrafficStats(statsValue);
+      if (Object.keys(stats.days).length === 0) {
+        for (const old of previous) {
+          if (old?.to === 'hertzfreerider') {
+            updateTrafficStats(stats, old, { prune: false });
+          }
+        }
+        pruneTrafficStats(stats);
+      }
+      updateTrafficStats(stats, record);
+      writes.push(writeJsonKv(env, TRAFFIC_STATS_KEY, stats));
+    }
+    await Promise.all(writes);
   } catch {}
 }
 
@@ -630,11 +773,28 @@ async function handleFetch(request, env) {
   }
 
   if (request.method === 'GET' && url.pathname === '/locations') {
+    const startedAt = Date.now();
     try {
       const locations = normalizeLocations(await fetchJson(LOCATIONS_URL));
       const fetchedAt = Date.now();
+      await recordTraffic(env, {
+        from: 'worker',
+        to: 'hertzfreerider',
+        event: 'GET /api/locations/',
+        status: 'success',
+        detail: `${locations.length} stores`,
+        durationMs: Date.now() - startedAt,
+      });
       return json(200, { locations, fetchedAt, refreshed: true, nextAllowedAt: fetchedAt + 7 * 24 * 60 * 60 * 1000 });
     } catch (error) {
+      await recordTraffic(env, {
+        from: 'worker',
+        to: 'hertzfreerider',
+        event: 'GET /api/locations/',
+        status: 'failure',
+        detail: error instanceof Error ? error.message : 'Locations request failed',
+        durationMs: Date.now() - startedAt,
+      });
       return json(503, { error: error instanceof Error ? error.message : 'Locations request failed' });
     }
   }
@@ -646,15 +806,42 @@ async function handleFetch(request, env) {
   }
 
   if (request.method === 'GET' && url.pathname === '/logs') {
-    const logs = await readJsonKv(env, TRAFFIC_LOG_KEY, []);
+    const callStartedAt = Date.now();
+    const [logsValue, statsValue] = await Promise.all([
+      readJsonKv(env, TRAFFIC_LOG_KEY, []),
+      readJsonKv(env, TRAFFIC_STATS_KEY, emptyTrafficStats()),
+    ]);
+    const logs = Array.isArray(logsValue) ? logsValue : [];
     const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
     const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
-    const filtered = (Array.isArray(logs) ? logs : []).filter((entry) => Number(entry.id) > since);
-    return json(200, {
-      logs: filtered.slice(-limit),
-      latestId: Array.isArray(logs) && logs.length ? Number(logs[logs.length - 1].id) || 0 : 0,
+    const filtered = logs.filter((entry) => Number(entry.id) > since).slice(-limit);
+    const stats = normalizeTrafficStats(statsValue);
+    if (Object.keys(stats.days).length === 0) {
+      for (const entry of logs) {
+        if (entry?.to === 'hertzfreerider') {
+          updateTrafficStats(stats, entry, { prune: false });
+        }
+      }
+      pruneTrafficStats(stats);
+    }
+    const logBytes = new TextEncoder().encode(JSON.stringify(logs)).byteLength;
+    const statsPayload = buildTrafficStats(stats, logs, callStartedAt, logBytes);
+    const payload = {
+      logs: filtered,
+      latestId: logs.length ? Number(logs[logs.length - 1].id) || 0 : 0,
       serverTime: Date.now(),
-    });
+      stats: statsPayload,
+    };
+    const responseBytes = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+    statsPayload.lastCall = {
+      at: Date.now(),
+      entries: filtered.length,
+      responseBytes,
+      heapDeltaBytes: (responseBytes + logBytes) * 2,
+      heapEstimated: true,
+      durationMs: Date.now() - callStartedAt,
+    };
+    return jsonBody(200, JSON.stringify(payload));
   }
 
   if (request.method === 'POST' && url.pathname === '/start') {
