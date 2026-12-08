@@ -179,6 +179,18 @@ const sv: Record<string, string> = {
   'Open traffic log': 'Öppna trafikloggen',
   'Live app → worker → hertzfreerider traffic. Updates while this screen is open.':
     'Live-trafik app → worker → hertzfreerider. Uppdateras medan den här skärmen är öppen.',
+  'Hertz traffic': 'Hertz-trafik',
+  '{{calls}} calls today · {{skipped}} skipped': '{{calls}} anrop i dag · {{skipped}} hoppade över',
+  'Show stats': 'Visa statistik',
+  'Hide stats': 'Dölj statistik',
+  OK: 'OK',
+  Errors: 'Fel',
+  'Last log read: {{entries}} rows · {{response}} response · +{{heap}} heap · {{duration}} ms':
+    'Senaste loggläsning: {{entries}} rader · {{response}} svar · +{{heap}} heap · {{duration}} ms',
+  'Waiting for the next log read to measure memory.':
+    'Väntar på nästa loggläsning för att mäta minne.',
+  'Log buffer: {{entries}}/{{limit}} rows · {{size}} · ~{{average}}/row':
+    'Loggbuffer: {{entries}}/{{limit}} rader · {{size}} · ~{{average}}/rad',
   Live: 'Live',
   'Could not load the traffic log.': 'Kunde inte ladda trafikloggen.',
   'No traffic recorded yet. Open the Freerider tab or test the worker to generate events.':

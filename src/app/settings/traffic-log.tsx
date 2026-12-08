@@ -3,10 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +20,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { fetchWorkerTrafficLogs } from '@/lib/freerider-sessions';
 import {
   clearLocalTraffic,
+  formatTrafficDateTime,
   formatTrafficTime,
   getLocalTraffic,
   mergeTrafficEntries,
@@ -26,6 +29,7 @@ import {
   type TrafficLogEntry,
   type TrafficStatus,
   type WorkerTrafficEntry,
+  type WorkerTrafficStats,
 } from '@/lib/freerider-traffic-log';
 import { useI18n } from '@/providers/locale-provider';
 
@@ -46,6 +50,8 @@ type Translate = (key: string, options?: Record<string, string | number>) => str
 export default function TrafficLogScreen() {
   const { t } = useI18n();
   const theme = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const wideTimestamp = Platform.OS === 'web' && windowWidth >= 720;
   const cursorRef = useRef(clearedThroughWorkerId);
   const latestWorkerIdRef = useRef(clearedThroughWorkerId);
   const generationRef = useRef(0);
@@ -54,6 +60,7 @@ export default function TrafficLogScreen() {
   const followRef = useRef(true);
   const hideLogReadsRef = useRef(true);
   const [workerEntries, setWorkerEntries] = useState<WorkerTrafficEntry[]>([]);
+  const [workerStats, setWorkerStats] = useState<WorkerTrafficStats | null>(null);
   const [localVersion, setLocalVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -86,6 +93,7 @@ export default function TrafficLogScreen() {
       const since = cursorRef.current;
       const result = await fetchWorkerTrafficLogs(since);
       if (!isActive() || generation !== generationRef.current) return;
+      setWorkerStats(result.stats);
       if (result.latestId < since) {
         // The worker log restarted while this screen was open. Drop the old
         // rows and start again from the new id sequence.
@@ -143,7 +151,7 @@ export default function TrafficLogScreen() {
         if (level !== 'all' && entry.status !== level) return false;
         if (!needle) return true;
         return [
-          formatTrafficTime(entry.at),
+          formatTrafficDateTime(entry.at),
           levelLabel(entry.status, t),
           directionLabel(entry.from, t),
           directionLabel(entry.to, t),
@@ -220,6 +228,8 @@ export default function TrafficLogScreen() {
             {error ?? t('Live')}
           </ThemedText>
         </View>
+
+        {workerStats ? <TrafficStatsPanel stats={workerStats} /> : null}
 
         <View style={styles.filters}>
           <TextInput
@@ -300,7 +310,7 @@ export default function TrafficLogScreen() {
           </Pressable>
         </View>
 
-        <LogHeader />
+        <LogHeader wideTimestamp={wideTimestamp} />
         <FlatList
           ref={listRef}
           data={visibleEntries}
@@ -316,7 +326,12 @@ export default function TrafficLogScreen() {
             </ThemedText>
           }
           renderItem={({ item, index }) => (
-            <TrafficRow entry={item} striped={index % 2 === 1} onPress={() => setSelected(item)} />
+            <TrafficRow
+              entry={item}
+              striped={index % 2 === 1}
+              wideTimestamp={wideTimestamp}
+              onPress={() => setSelected(item)}
+            />
           )}
         />
       </SafeAreaView>
@@ -337,7 +352,7 @@ export default function TrafficLogScreen() {
             <ScrollView contentContainerStyle={styles.modalContent}>
               {selected ? (
                 <>
-                  <DetailRow label={t('TIME')} value={new Date(selected.at).toLocaleString()} />
+                  <DetailRow label={t('TIME')} value={formatTrafficDateTime(selected.at)} />
                   <DetailRow label={t('LEVEL')} value={levelLabel(selected.status, t)} />
                   <DetailRow label={t('FROM')} value={directionLabel(selected.from, t, true)} />
                   <DetailRow label={t('TO')} value={directionLabel(selected.to, t, true)} />
@@ -411,14 +426,165 @@ export default function TrafficLogScreen() {
   );
 }
 
-function LogHeader() {
+function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
+  const { t } = useI18n();
+  const theme = useTheme();
+  const [open, setOpen] = useState(Platform.OS === 'web');
+  const today = stats.today;
+  const callsToday = today ? today.success + today.failure : 0;
+  const skippedToday = today?.skipped ?? 0;
+  const maxCalls = Math.max(
+    1,
+    ...stats.days.map((day) => day.success + day.failure),
+  );
+  const topEvents = today
+    ? Object.entries(today.events)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+    : [];
+  const lastCall = stats.lastCall;
+
+  return (
+    <ThemedView type="backgroundElement" style={styles.statsCard}>
+      <View style={styles.statsHeader}>
+        <View style={styles.statsHeaderText}>
+          <ThemedText type="smallBold">{t('Hertz traffic')}</ThemedText>
+          <ThemedText type="small" themeColor="textSecondary">
+            {t('{{calls}} calls today · {{skipped}} skipped', {
+              calls: callsToday,
+              skipped: skippedToday,
+            })}
+          </ThemedText>
+        </View>
+        <Pressable
+          onPress={() => setOpen((value) => !value)}
+          style={({ pressed }) => [styles.statsToggle, pressed && styles.pressed]}>
+          <ThemedText type="smallBold" themeColor="textSecondary">
+            {open ? t('Hide stats') : t('Show stats')}
+          </ThemedText>
+        </Pressable>
+      </View>
+
+      {open ? (
+        <>
+          <View style={styles.statsToday}>
+            <StatBlock label={t('Today')} value={callsToday} />
+            <StatBlock
+              label={t('OK')}
+              value={today?.success ?? 0}
+              color={SUCCESS_COLOR}
+            />
+            <StatBlock
+              label={t('Errors')}
+              value={today?.failure ?? 0}
+              color={FAILURE_COLOR}
+            />
+            <StatBlock label={t('SkipShort')} value={skippedToday} color={SKIPPED_COLOR} />
+          </View>
+
+          <View style={styles.statsDays}>
+            {stats.days.map((day) => {
+              const calls = day.success + day.failure;
+              const height = Math.max(2, Math.round((calls / maxCalls) * 32));
+              return (
+                <View key={day.day} style={styles.statsDay}>
+                  <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayCount}>
+                    {calls}
+                  </ThemedText>
+                  <View
+                    style={[
+                      styles.statsBarTrack,
+                      { backgroundColor: theme.backgroundSelected },
+                    ]}>
+                    <View style={[styles.statsBar, { height }]} />
+                  </View>
+                  <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayLabel}>
+                    {day.day.slice(5)}
+                  </ThemedText>
+                </View>
+              );
+            })}
+          </View>
+
+          {topEvents.length > 0 ? (
+            <View style={styles.statsEvents}>
+              {topEvents.map(([event, count]) => (
+                <View key={event} style={styles.statsEventRow}>
+                  <ThemedText
+                    type="code"
+                    themeColor="textSecondary"
+                    numberOfLines={1}
+                    style={styles.statsEventName}>
+                    {event}
+                  </ThemedText>
+                  <ThemedText type="code" themeColor="textSecondary">
+                    {count}
+                  </ThemedText>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <ThemedText type="small" themeColor="textSecondary" style={styles.statsMemory}>
+            {lastCall
+              ? t(
+                  'Last log read: {{entries}} rows · {{response}} response · +{{heap}} heap · {{duration}} ms',
+                  {
+                    entries: lastCall.entries,
+                    response: formatBytes(lastCall.responseBytes),
+                    heap: formatBytes(lastCall.heapDeltaBytes),
+                    duration: lastCall.durationMs,
+                  },
+                )
+              : t('Waiting for the next log read to measure memory.')}
+          </ThemedText>
+          {stats.log ? (
+            <ThemedText type="small" themeColor="textSecondary" style={styles.statsMemory}>
+              {t('Log buffer: {{entries}}/{{limit}} rows · {{size}} · ~{{average}}/row', {
+                entries: stats.log.entries,
+                limit: stats.log.limit,
+                size: formatBytes(stats.log.bytes),
+                average: formatBytes(stats.log.averageBytes),
+              })}
+            </ThemedText>
+          ) : null}
+        </>
+      ) : null}
+    </ThemedView>
+  );
+}
+
+function StatBlock({ label, value, color }: { label: string; value: number; color?: string }) {
+  return (
+    <View style={styles.stat}>
+      <ThemedText type="code" style={[styles.statValue, color ? { color } : null]}>
+        {value}
+      </ThemedText>
+      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+        {label}
+      </ThemedText>
+    </View>
+  );
+}
+
+function formatBytes(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return '0 B';
+  if (value < 1024) return `${Math.round(value)} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function LogHeader({ wideTimestamp }: { wideTimestamp: boolean }) {
   const { t } = useI18n();
   const theme = useTheme();
   return (
     <ThemedView
       type="backgroundElement"
       style={[styles.headerRow, { borderBottomColor: theme.backgroundSelected }]}>
-      <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.timeCell]}>
+      <ThemedText
+        type="smallBold"
+        themeColor="textSecondary"
+        style={[styles.cell, wideTimestamp ? styles.timeCellWide : styles.timeCell]}>
         {t('TIME')}
       </ThemedText>
       <ThemedText type="smallBold" themeColor="textSecondary" style={[styles.cell, styles.levelCell]}>
@@ -443,10 +609,12 @@ function LogHeader() {
 function TrafficRow({
   entry,
   striped,
+  wideTimestamp,
   onPress,
 }: {
   entry: TrafficLogEntry;
   striped: boolean;
+  wideTimestamp: boolean;
   onPress: () => void;
 }) {
   const { t } = useI18n();
@@ -464,9 +632,13 @@ function TrafficRow({
       ]}>
       <ThemedText
         type="code"
-        style={[styles.cell, styles.timeCell, { color: theme.textSecondary, opacity: 0.75 }]}
+        style={[
+          styles.cell,
+          wideTimestamp ? styles.timeCellWide : styles.timeCell,
+          { color: theme.textSecondary, opacity: 0.75 },
+        ]}
         numberOfLines={1}>
-        {formatTrafficTime(entry.at)}
+        {wideTimestamp ? formatTrafficDateTime(entry.at) : formatTrafficTime(entry.at)}
       </ThemedText>
       <View style={[styles.cell, styles.levelCell, styles.levelValue]}>
         <View style={[styles.levelDot, { backgroundColor: color }]} />
@@ -544,6 +716,88 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.three,
   },
+  statsCard: {
+    marginHorizontal: Spacing.four,
+    marginBottom: Spacing.two,
+    padding: Spacing.three,
+    borderRadius: Spacing.three,
+    gap: Spacing.two,
+  },
+  statsHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  statsHeaderText: {
+    flex: 1,
+    gap: Spacing.half,
+  },
+  statsToggle: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+    borderRadius: Spacing.four,
+  },
+  statsToday: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  stat: {
+    flex: 1,
+    gap: Spacing.half,
+  },
+  statValue: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '700',
+  },
+  statsDays: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: Spacing.one,
+    paddingTop: Spacing.one,
+  },
+  statsDay: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  statsDayCount: {
+    fontSize: 10,
+    lineHeight: 12,
+  },
+  statsBarTrack: {
+    width: '100%',
+    height: 32,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+    borderRadius: 2,
+  },
+  statsBar: {
+    width: '100%',
+    borderRadius: 2,
+    backgroundColor: SUCCESS_COLOR,
+  },
+  statsDayLabel: {
+    fontSize: 10,
+    lineHeight: 12,
+  },
+  statsEvents: {
+    gap: 2,
+  },
+  statsEventRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  statsEventName: {
+    flex: 1,
+    fontSize: 11,
+  },
+  statsMemory: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
   filters: {
     flexDirection: 'row',
     gap: Spacing.two,
@@ -616,7 +870,10 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   timeCell: {
-    width: 58,
+    width: 74,
+  },
+  timeCellWide: {
+    width: 154,
   },
   levelCell: {
     width: 52,

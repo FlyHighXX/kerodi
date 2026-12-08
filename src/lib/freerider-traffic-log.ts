@@ -17,6 +17,39 @@ export type TrafficLogEntry = {
 
 export type WorkerTrafficEntry = Omit<TrafficLogEntry, 'id'> & { id: number };
 
+/** One worker-local day of traffic to hertzfreerider.se. */
+export type WorkerTrafficDayStats = {
+  day: string;
+  total: number;
+  success: number;
+  failure: number;
+  skipped: number;
+  events: Record<string, number>;
+};
+
+/** Memory and size of the most recent worker /logs response. */
+export type WorkerTrafficLogCall = {
+  at: number;
+  entries: number;
+  responseBytes: number;
+  heapDeltaBytes: number;
+  durationMs: number;
+};
+
+export type WorkerTrafficStats = {
+  generatedAt: number | null;
+  timezone: string | null;
+  today: WorkerTrafficDayStats | null;
+  days: WorkerTrafficDayStats[];
+  log: {
+    entries: number;
+    limit: number;
+    bytes: number;
+    averageBytes: number;
+  } | null;
+  lastCall: WorkerTrafficLogCall | null;
+};
+
 const MAX_LOCAL_ENTRIES = 300;
 let localEntries: TrafficLogEntry[] = [];
 let localSequence = 0;
@@ -87,12 +120,21 @@ export function mergeTrafficEntries(
   return [...rows.values()].sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
 }
 
+function padTime(value: number) {
+  return String(value).padStart(2, '0');
+}
+
+/** Fixed 24-hour clock so the log column never falls back to a long locale string. */
 export function formatTrafficTime(at: number) {
-  return new Date(at).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  const date = new Date(at);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map(padTime)
+    .join(':');
+}
+
+export function formatTrafficDateTime(at: number) {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${padTime(date.getMonth() + 1)}-${padTime(date.getDate())} ${formatTrafficTime(at)}`;
 }
 
 export function formatTrafficDetail(entry: TrafficLogEntry) {
@@ -100,4 +142,81 @@ export function formatTrafficDetail(entry: TrafficLogEntry) {
   if (entry.detail) parts.push(entry.detail);
   if (typeof entry.durationMs === 'number') parts.push(`${entry.durationMs}ms`);
   return parts.join(' · ');
+}
+
+function finiteNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function normalizeTrafficDay(value: unknown): WorkerTrafficDayStats | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.day)) return null;
+  const success = Math.max(0, Math.floor(finiteNumber(raw.success) ?? 0));
+  const failure = Math.max(0, Math.floor(finiteNumber(raw.failure) ?? 0));
+  const skipped = Math.max(0, Math.floor(finiteNumber(raw.skipped) ?? 0));
+  const events: Record<string, number> = {};
+  if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
+    for (const [event, count] of Object.entries(raw.events as Record<string, unknown>)) {
+      const eventCount = Math.max(0, Math.floor(finiteNumber(count) ?? 0));
+      if (eventCount > 0) events[event] = eventCount;
+    }
+  }
+  return {
+    day: raw.day,
+    total: Math.max(success + failure + skipped, Math.floor(finiteNumber(raw.total) ?? 0)),
+    success,
+    failure,
+    skipped,
+    events,
+  };
+}
+
+/** Keep worker-provided stats bounded and typed before they reach the screen. */
+export function normalizeWorkerTrafficStats(value: unknown): WorkerTrafficStats | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const days = Array.isArray(raw.days)
+    ? raw.days
+        .map(normalizeTrafficDay)
+        .filter((day): day is WorkerTrafficDayStats => day !== null)
+        .slice(-14)
+    : [];
+  const today = normalizeTrafficDay(raw.today) ?? days[days.length - 1] ?? null;
+  const rawLog =
+    raw.log && typeof raw.log === 'object' ? (raw.log as Record<string, unknown>) : null;
+  const log = rawLog
+    ? {
+        entries: Math.max(0, Math.floor(finiteNumber(rawLog.entries) ?? 0)),
+        limit: Math.max(0, Math.floor(finiteNumber(rawLog.limit) ?? 0)),
+        bytes: Math.max(0, Math.floor(finiteNumber(rawLog.bytes) ?? 0)),
+        averageBytes: Math.max(0, Math.floor(finiteNumber(rawLog.averageBytes) ?? 0)),
+      }
+    : null;
+
+  let lastCall: WorkerTrafficLogCall | null = null;
+  if (raw.lastCall && typeof raw.lastCall === 'object') {
+    const call = raw.lastCall as Record<string, unknown>;
+    const at = finiteNumber(call.at);
+    if (at !== null) {
+      lastCall = {
+        at,
+        entries: Math.max(0, Math.floor(finiteNumber(call.entries) ?? 0)),
+        responseBytes: Math.max(0, Math.floor(finiteNumber(call.responseBytes) ?? 0)),
+        heapDeltaBytes: Math.max(0, Math.floor(finiteNumber(call.heapDeltaBytes) ?? 0)),
+        durationMs: Math.max(0, Math.floor(finiteNumber(call.durationMs) ?? 0)),
+      };
+    }
+  }
+
+  return {
+    generatedAt: finiteNumber(raw.generatedAt),
+    timezone: typeof raw.timezone === 'string' ? raw.timezone : null,
+    today,
+    days,
+    log,
+    lastCall,
+  };
 }
