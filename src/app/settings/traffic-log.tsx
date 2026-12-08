@@ -528,11 +528,11 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
           <ThemedText type="small" themeColor="textSecondary" style={styles.statsMemory}>
             {lastCall
               ? t(
-                  'Last log read: {{entries}} rows · {{response}} response · +{{heap}} heap · {{duration}} ms',
+                  'Last log read: {{entries}} rows · {{response}} response · {{heap}} heap · {{duration}} ms',
                   {
                     entries: lastCall.entries,
                     response: formatBytes(lastCall.responseBytes),
-                    heap: formatBytes(lastCall.heapDeltaBytes),
+                    heap: `${lastCall.heapEstimated ? '~' : '+'}${formatBytes(lastCall.heapDeltaBytes)}`,
                     duration: lastCall.durationMs,
                   },
                 )
