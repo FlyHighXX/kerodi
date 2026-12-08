@@ -48,6 +48,10 @@ example
 .freerider-seen.json
 .freerider-sessions.json
 .freerider-history.json
+.freerider-traffic-log.json
+.freerider-worker.log
+freerider-worker.pid
+worker-alerts.json
 
 # Firebase private key (google-services.json is public-facing and may be committed)
 *service-account*.json

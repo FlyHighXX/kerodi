@@ -242,20 +242,19 @@ export function listTopPairs(records: RouteHistoryRecord[]): PairTotal[] {
   return [...pairs.values()].sort((a, b) => b.count - a.count || b.lastAt - a.lastAt);
 }
 
-export function formatHistoryDateTime(timestamp: number | null | undefined) {
+export function formatHistoryTime(timestamp: number | null | undefined) {
   if (!timestamp) return '—';
-  return new Date(timestamp).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
+  return new Date(timestamp).toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
 }
 
 /** Baseline rows existed at first launch, so their detection time is unknown. */
 export function formatDetectionText(record: RouteHistoryRecord) {
   if (record.countsTowardPatterns === false) return translate('Baseline · time unknown');
-  return translate('Detected {{time}}', { time: formatHistoryDateTime(record.discoveredAt) });
+  return translate('Detected {{time}}', { time: formatHistoryTime(record.discoveredAt) });
 }
 
 export function formatDurationMs(duration: number | null | undefined) {
@@ -285,5 +284,5 @@ export function formatTransitionText(transition: RouteTransition) {
         : transition.status === 'unavailable'
           ? 'Unavailable {{time}}'
           : 'Expired {{time}}';
-  return translate(key, { time: formatHistoryDateTime(transition.at) });
+  return translate(key, { time: formatHistoryTime(transition.at) });
 }

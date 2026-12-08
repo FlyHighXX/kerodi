@@ -41,8 +41,7 @@
     "@types/react": "~19.2.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~57.0.2",
-    "typescript": "~6.0.3",
-    "wrangler": "^4.170.0"
+    "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
@@ -52,8 +51,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "freerider:worker": "node scripts/freerider-push-worker.mjs",
-    "deploy": "wrangler deploy",
-    "preview": "wrangler dev"
+    "deploy": "npx wrangler deploy",
+    "preview": "npx wrangler dev"
   },
   "private": true
 }

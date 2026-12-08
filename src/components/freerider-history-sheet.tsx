@@ -16,7 +16,7 @@ import {
   buildPairPatternSummary,
   formatDetectionText,
   formatDurationMs,
-  formatHistoryDateTime,
+  formatHistoryTime,
   formatTransitionText,
   listTopPairs,
   type RouteHistoryRecord,
@@ -112,14 +112,14 @@ export function FreeriderHistorySheet({
                   {formatDetectionText(record)}
                   {record.status === 'active' || !record.disappearedAt
                     ? ''
-                    : ` · ${t(statusLabel(record.status))} ${formatHistoryDateTime(record.disappearedAt)}`}
+                    : ` · ${t(statusLabel(record.status))} ${formatHistoryTime(record.disappearedAt)}`}
                 </ThemedText>
                 {record.reappearanceCount ? (
                   <ThemedText type="small" themeColor="textSecondary">
                     {t('Seen again {{count}}×', { count: record.reappearanceCount })}
                     {record.lastReappearedAt
                       ? t(' · Last {{time}}', {
-                          time: formatHistoryDateTime(record.lastReappearedAt),
+                          time: formatHistoryTime(record.lastReappearedAt),
                         })
                       : ''}
                   </ThemedText>
@@ -171,7 +171,7 @@ export function FreeriderHistorySheet({
 
           <ThemedText type="small" themeColor="textSecondary">
             {t(
-              'Dates and times are when Kerodi detected the route. Routes present at first launch are marked Baseline because their true detection time is unknown.',
+              'Times are when Kerodi detected the route. Hertz does not publish a posted timestamp. Routes present at first launch are marked Baseline because their true detection time is unknown.',
             )}
           </ThemedText>
 
@@ -244,7 +244,7 @@ export function FreeriderHistorySheet({
                   ) : null}
                   <ThemedText type="small" themeColor="textSecondary">
                     {t('Last detected {{time}}', {
-                      time: formatHistoryDateTime(summary.lastAt),
+                      time: formatHistoryTime(summary.lastAt),
                     })}
                   </ThemedText>
                 </>
