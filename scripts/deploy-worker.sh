@@ -74,13 +74,31 @@ for file in \
   esac
 done
 
+CHANGED=""
+if [ "$PREV_SHA" != "$NEW_SHA" ]; then
+  CHANGED="$(git -C "$REPO_DIR" diff --name-only "$PREV_SHA..$NEW_SHA")"
+fi
+
+# The worker imports runtime dependencies from node_modules. Reinstall them
+# when the lockfile changed (or node_modules is missing) so a dependency
+# added on main cannot leave the worker crash-looping on startup.
+install_deps=0
+if [ ! -d "$REPO_DIR/node_modules" ]; then
+  install_deps=1
+elif [ -n "$CHANGED" ] && printf '%s\n' "$CHANGED" | grep -Eq '^package(-lock)?\.json$'; then
+  install_deps=1
+fi
+if [ "$install_deps" = 1 ]; then
+  log "Installing JS dependencies"
+  (cd "$REPO_DIR" && npm ci --ignore-scripts --no-audit --no-fund)
+fi
+
 restart_worker=0
 restart_proxy=0
 restart_watchdog=0
 if [ "$PREV_SHA" = "$NEW_SHA" ]; then
   restart_worker=1
 else
-  CHANGED="$(git -C "$REPO_DIR" diff --name-only "$PREV_SHA..$NEW_SHA")"
   if printf '%s\n' "$CHANGED" | grep -Eq '^(scripts/freerider-push-worker\.mjs|docs/tailscale/start-on-termux\.sh)$'; then
     restart_worker=1
   fi
