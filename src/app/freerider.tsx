@@ -30,7 +30,7 @@ import {
 } from '@/lib/freerider';
 import {
   formatDetectionText,
-  formatHistoryDateTime,
+  formatHistoryTime,
   routeFromHistory,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
@@ -457,13 +457,13 @@ function RouteCard({
             {formatDetectionText(record)}
             {record.status === 'active' || !record.disappearedAt
               ? ''
-              : t(' · Gone {{time}}', { time: formatHistoryDateTime(record.disappearedAt) })}
+              : t(' · Gone {{time}}', { time: formatHistoryTime(record.disappearedAt) })}
           </ThemedText>
           {record.reappearanceCount ? (
             <ThemedText type="small" themeColor="textSecondary">
               {t('Seen again {{count}}×', { count: record.reappearanceCount })}
               {record.lastReappearedAt
-                ? t(' · Last {{time}}', { time: formatHistoryDateTime(record.lastReappearedAt) })
+                ? t(' · Last {{time}}', { time: formatHistoryTime(record.lastReappearedAt) })
                 : ''}
             </ThemedText>
           ) : null}

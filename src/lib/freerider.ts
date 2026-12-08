@@ -26,6 +26,7 @@ export const POLL_SECONDS_KEY = 'kerodi.freerider.poll-seconds.v1';
 export const NOTIFIED_ROUTES_KEY = 'kerodi.freerider.notified.v1';
 export const NEW_ROUTES_KEY = 'kerodi.freerider.new-routes.v1';
 export const WORKER_URL_KEY = 'kerodi.freerider.worker-url.v1';
+export const WORKER_TOKEN_KEY = 'kerodi.freerider.worker-token.v1';
 export const VIEW_SETTINGS_KEY = 'kerodi.freerider.view-settings.v1';
 export const WORKER_ALERTS_KEY = 'kerodi.freerider.worker-alerts.v1';
 

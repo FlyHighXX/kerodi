@@ -272,8 +272,8 @@ const sv: Record<string, string> = {
 
   'Route history': 'Rutthistorik',
   'Newest first.': 'Nyast först.',
-  'Dates and times are when Kerodi detected the route. Routes present at first launch are marked Baseline because their true detection time is unknown.':
-    'Datum och tider visar när Kerodi upptäckte rutten. Rutter som fanns vid första starten är märkta Baseline eftersom den verkliga upptäcktstiden är okänd.',
+  'Times are when Kerodi detected the route. Hertz does not publish a posted timestamp. Routes present at first launch are marked Baseline because their true detection time is unknown.':
+    'Tiderna visar när Kerodi upptäckte rutten. Hertz publicerar ingen angiven tidpunkt. Rutter som fanns vid första starten är märkta Baseline eftersom den verkliga upptäcktstiden är okänd.',
   'No detected posts for this pair yet.': 'Inga upptäckta rutter för detta par ännu.',
   '{{count}} detected · {{rate}} per week': '{{count}} upptäckta · {{rate}} per vecka',
   '{{count}} reappearances recorded': '{{count}} återkomster registrerade',

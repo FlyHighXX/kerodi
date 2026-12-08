@@ -20,7 +20,9 @@ import {
 import {
   defaultWorkerUrl,
   isValidWorkerUrl,
+  readWorkerToken,
   readWorkerUrl,
+  writeWorkerToken,
   writeWorkerUrl,
 } from '@/lib/freerider-worker-url';
 import { useI18n } from '@/providers/locale-provider';
@@ -41,6 +43,9 @@ export default function SettingsScreen() {
   const [workerUrlSaved, setWorkerUrlSaved] = useState('');
   const [workerUrlBusy, setWorkerUrlBusy] = useState(false);
   const [workerUrlError, setWorkerUrlError] = useState<string | null>(null);
+  const [workerTokenDraft, setWorkerTokenDraft] = useState('');
+  const [workerTokenSaved, setWorkerTokenSaved] = useState('');
+  const [workerTokenBusy, setWorkerTokenBusy] = useState(false);
   const [workerTestResult, setWorkerTestResult] = useState<string | null>(null);
   const [workerMemory, setWorkerMemory] = useState<WorkerHealthMemory | null>(null);
   const [workerAlertsEnabled, setWorkerAlertsEnabled] = useState(false);
@@ -54,6 +59,11 @@ export default function SettingsScreen() {
       if (!active) return;
       setWorkerUrlDraft(url);
       setWorkerUrlSaved(url);
+    });
+    void readWorkerToken().then((token) => {
+      if (!active) return;
+      setWorkerTokenDraft(token);
+      setWorkerTokenSaved(token);
     });
     return () => {
       active = false;
@@ -120,6 +130,19 @@ export default function SettingsScreen() {
     }
   }, [workerUrlDraft, t]);
 
+  const saveWorkerToken = useCallback(async () => {
+    setWorkerTokenBusy(true);
+    try {
+      const saved = await writeWorkerToken(workerTokenDraft);
+      setWorkerTokenDraft(saved);
+      setWorkerTokenSaved(saved);
+      setWorkerTestResult(null);
+      setWorkerMemory(null);
+    } finally {
+      setWorkerTokenBusy(false);
+    }
+  }, [workerTokenDraft]);
+
   const resetWorkerUrl = useCallback(async () => {
     setWorkerUrlBusy(true);
     setWorkerUrlError(null);
@@ -139,8 +162,8 @@ export default function SettingsScreen() {
 
   const testWorkerUrl = useCallback(async () => {
     setWorkerUrlError(null);
-    if (workerUrlDraft !== workerUrlSaved) {
-      setWorkerTestResult(t('Save the URL before testing it.'));
+    if (workerUrlDraft !== workerUrlSaved || workerTokenDraft !== workerTokenSaved) {
+      setWorkerTestResult(t('Save the URL and token before testing it.'));
       return;
     }
     setWorkerUrlBusy(true);
@@ -157,7 +180,7 @@ export default function SettingsScreen() {
     } finally {
       setWorkerUrlBusy(false);
     }
-  }, [workerUrlDraft, workerUrlSaved, t]);
+  }, [t, workerTokenDraft, workerTokenSaved, workerUrlDraft, workerUrlSaved]);
 
   return (
     <ThemedView style={styles.container}>
@@ -198,7 +221,7 @@ export default function SettingsScreen() {
             <ThemedText type="smallBold">{t('Worker connection')}</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
               {t(
-                'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Tailscale must be connected; no worker token is needed. Notification permission is requested automatically when needed.',
+                'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Use HTTPS when exposed publicly. An optional worker token protects worker requests. Notification permission is requested automatically when needed.',
               )}
             </ThemedText>
             <TextInput
@@ -211,6 +234,30 @@ export default function SettingsScreen() {
               keyboardType="url"
               style={[styles.searchInput, { backgroundColor: theme.background, color: theme.text }]}
             />
+            <ThemedText type="small" themeColor="textSecondary" style={styles.workerTokenLabel}>
+              {t('Worker token (optional)')}
+            </ThemedText>
+            <TextInput
+              value={workerTokenDraft}
+              onChangeText={setWorkerTokenDraft}
+              placeholder={t('Set WORKER_TOKEN on worker and enter it here')}
+              placeholderTextColor={theme.textSecondary}
+              autoCorrect={false}
+              autoCapitalize="none"
+              secureTextEntry
+              style={[styles.searchInput, { backgroundColor: theme.background, color: theme.text }]}
+            />
+            <Pressable
+              onPress={() => void saveWorkerToken()}
+              disabled={workerTokenBusy}
+              style={({ pressed }) => [
+                styles.button,
+                { backgroundColor: theme.backgroundSelected },
+                workerTokenBusy && styles.disabled,
+                pressed && styles.pressed,
+              ]}>
+              <ThemedText type="smallBold">{workerTokenBusy ? '…' : t('Save token')}</ThemedText>
+            </Pressable>
             <View style={styles.workerActions}>
               <Pressable
                 onPress={() => void saveWorkerUrl()}
@@ -225,7 +272,11 @@ export default function SettingsScreen() {
               </Pressable>
               <Pressable
                 onPress={() => void testWorkerUrl()}
-                disabled={workerUrlBusy || workerUrlDraft !== workerUrlSaved}
+                disabled={
+                  workerUrlBusy ||
+                  workerUrlDraft !== workerUrlSaved ||
+                  workerTokenDraft !== workerTokenSaved
+                }
                 hitSlop={8}>
                 <ThemedText type="link">{t('Test')}</ThemedText>
               </Pressable>
@@ -374,6 +425,9 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
     borderRadius: Spacing.five,
+  },
+  workerTokenLabel: {
+    marginTop: Spacing.one,
   },
   workerActions: {
     flexDirection: 'row',

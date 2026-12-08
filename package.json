@@ -34,7 +34,8 @@
     "react-native-screens": "~4.26.0",
     "react-native-web": "~0.21.0",
     "react-native-webview": "13.16.1",
-    "react-native-worklets": "0.10.1"
+    "react-native-worklets": "0.10.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
@@ -49,7 +50,9 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "freerider:worker": "node scripts/freerider-push-worker.mjs"
+    "freerider:worker": "node scripts/freerider-push-worker.mjs",
+    "deploy": "npx wrangler deploy",
+    "preview": "npx wrangler dev"
   },
   "private": true
 }
