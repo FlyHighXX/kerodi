@@ -18,6 +18,38 @@ const sv: Record<string, string> = {
   'Open the original site to browse all offers and complete a booking.':
     'Öppna den ursprungliga webbplatsen för att se alla erbjudanden och slutföra en bokning.',
   'Open hertzfreerider.se': 'Öppna hertzfreerider.se',
+  'HERTZ FREERIDER COMPANION': 'HERTZ FREERIDER-FÖLJESLAGARE',
+  'Find your next Freeride.': 'Hitta din nästa Freeride.',
+  'Browse live Hertz Freeride routes, save the trips you want, and get alerted when a match appears.':
+    'Bläddra bland aktuella Hertz Freeride-rutter, spara resorna du vill ha och få en avisering när en matchning dyker upp.',
+  'Browse live routes': 'Bläddra bland live-rutter',
+  'Hertz route feed': 'Hertz-ruttflöde',
+  Alerts: 'Aviseringar',
+  Booking: 'Bokning',
+  'On Hertz': 'Hos Hertz',
+  'BUILT FOR THE HUNT': 'BYGGD FÖR JAKTEN',
+  'One place for routes, listeners, and settings.':
+    'Allt på ett ställe för rutter, lyssnare och inställningar.',
+  'Live route board': 'Live-ruttavla',
+  'See current Hertz Freeride offers and narrow them down by pickup and return.':
+    'Se aktuella Hertz Freeride-erbjudanden och filtrera dem efter upphämtning och återlämning.',
+  'Listeners that work in the background': 'Lyssnare som jobbar i bakgrunden',
+  'Save a FROM/TO pair and let Kerodi watch for matching routes.':
+    'Spara ett FRÅN/TILL-par och låt Kerodi bevaka matchande rutter.',
+  'Your worker, your settings': 'Din worker, dina inställningar',
+  'Connect the worker, choose what the route list shows, and inspect traffic.':
+    'Anslut workern, välj vad ruttlistan visar och granska trafiken.',
+  'Open settings': 'Öppna inställningar',
+  'Found the one? Finish it on Hertz.': 'Hittat rätt? Slutför bokningen hos Hertz.',
+  'Kerodi watches the feed. Hertz handles the booking.':
+    'Kerodi bevakar flödet. Hertz hanterar bokningen.',
+  'Hertz Freerider companion': 'Hertz Freerider-följeslagare',
+  'Hertz site': 'Hertz-sajten',
+  'EXAMPLE ROUTE': 'EXEMPELRUTT',
+  Today: 'I dag',
+  'Listener active': 'Bevakning aktiv',
+  'New route detected': 'Ny rutt upptäckt',
+  'Hertz feed · just now': 'Hertz-flöde · nyss',
   Delete: 'Ta bort',
   Change: 'Ändra',
   Remove: 'Ta bort',
