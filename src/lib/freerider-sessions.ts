@@ -7,6 +7,7 @@ import {
   readStoredFreeriderPushToken,
 } from '@/lib/freerider-push';
 import {
+  normalizeWorkerTrafficStats,
   recordLocalTraffic,
   type WorkerTrafficEntry,
 } from '@/lib/freerider-traffic-log';
@@ -351,11 +352,13 @@ export async function fetchWorkerTrafficLogs(since = 0, signal?: AbortSignal) {
     logs?: WorkerTrafficEntry[];
     latestId?: number;
     serverTime?: number;
+    stats?: unknown;
   }>(`/logs${query}`, signal);
   return {
     logs: Array.isArray(payload.logs) ? payload.logs : [],
     latestId: Number(payload.latestId) || 0,
     serverTime: Number(payload.serverTime) || Date.now(),
+    stats: normalizeWorkerTrafficStats(payload.stats),
   };
 }
 

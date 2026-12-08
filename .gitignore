@@ -49,6 +49,8 @@ example
 .freerider-sessions.json
 .freerider-history.json
 .freerider-traffic-log.json
+.freerider-traffic-stats.json
+freerider-traffic-stats.json
 .freerider-worker.log
 freerider-worker.pid
 worker-alerts.json

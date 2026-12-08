@@ -33,6 +33,12 @@ const CONTROL_PORT = Number(process.env.CONTROL_PORT ?? 8787);
 const WORKER_TOKEN = (process.env.WORKER_TOKEN ?? process.env.KERODI_WORKER_TOKEN ?? '').trim();
 const TRAFFIC_LOG_FILE = process.env.TRAFFIC_LOG_FILE ?? './.freerider-traffic-log.json';
 const STATE_DIR = dirname(TRAFFIC_LOG_FILE);
+const TRAFFIC_STATS_FILE =
+  process.env.TRAFFIC_STATS_FILE ?? `${STATE_DIR}/.freerider-traffic-stats.json`;
+const TRAFFIC_STATS_DAYS = Math.min(
+  365,
+  Math.max(7, Number(process.env.TRAFFIC_STATS_DAYS) || 30),
+);
 const PID_FILE = process.env.WORKER_PID_FILE ?? `${STATE_DIR}/freerider-worker.pid`;
 const WORKER_ALERTS_FILE =
   process.env.WORKER_ALERTS_FILE ?? `${STATE_DIR}/worker-alerts.json`;
@@ -40,6 +46,7 @@ const TRAFFIC_LOG_LIMIT = Math.min(
   1000,
   Math.max(50, Number(process.env.TRAFFIC_LOG_LIMIT) || 500),
 );
+const TRAFFIC_STATS_MAX_EVENTS = 40;
 
 let sessionsCache;
 let historyCache;
@@ -63,6 +70,9 @@ const LOCATION_COLLATOR = new Intl.Collator('sv-SE', { sensitivity: 'accent', us
 let trafficLog = [];
 let nextTrafficLogId = 1;
 let trafficLogWriteTimer;
+let trafficStats = emptyTrafficStats();
+let trafficStatsWriteTimer;
+let lastLogsCall = null;
 
 function clampSeconds(value) {
   const number = Number(value);
@@ -118,8 +128,177 @@ function recordTraffic(entry) {
   if (trafficLog.length > TRAFFIC_LOG_LIMIT) {
     trafficLog.splice(0, trafficLog.length - TRAFFIC_LOG_LIMIT);
   }
+  if (record.to === 'hertzfreerider') recordTrafficStats(record);
   scheduleTrafficLogWrite();
   return record;
+}
+
+function emptyTrafficStats() {
+  return { version: 1, days: {} };
+}
+
+function emptyTrafficStatsDay() {
+  return { total: 0, success: 0, failure: 0, skipped: 0, events: {} };
+}
+
+function twoDigits(value) {
+  return String(value).padStart(2, '0');
+}
+
+function trafficDayKey(at) {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
+}
+
+function pruneTrafficStats() {
+  const cutoff = Date.now() - TRAFFIC_STATS_DAYS * 24 * 60 * 60 * 1000;
+  for (const day of Object.keys(trafficStats.days)) {
+    const at = Date.parse(`${day}T00:00:00`);
+    if (!Number.isFinite(at) || at < cutoff) delete trafficStats.days[day];
+  }
+}
+
+/** Persist daily Hertz counters separately from the bounded raw log. */
+function recordTrafficStats(entry, { schedule = true } = {}) {
+  const day = trafficDayKey(entry.at ?? Date.now());
+  const bucket = trafficStats.days[day] ?? emptyTrafficStatsDay();
+  bucket.total += 1;
+  if (entry.status === 'failure') bucket.failure += 1;
+  else if (entry.status === 'skipped') bucket.skipped += 1;
+  else bucket.success += 1;
+  const event = String(entry.event || 'Unknown').slice(0, 120);
+  bucket.events[event] = (bucket.events[event] ?? 0) + 1;
+  if (Object.keys(bucket.events).length > TRAFFIC_STATS_MAX_EVENTS) {
+    const keep = Object.entries(bucket.events)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, TRAFFIC_STATS_MAX_EVENTS);
+    bucket.events = Object.fromEntries(keep);
+  }
+  trafficStats.days[day] = bucket;
+  pruneTrafficStats();
+  if (schedule) scheduleTrafficStatsWrite();
+}
+
+function scheduleTrafficStatsWrite() {
+  if (trafficStatsWriteTimer) return;
+  trafficStatsWriteTimer = setTimeout(async () => {
+    trafficStatsWriteTimer = undefined;
+    try {
+      await writeFile(TRAFFIC_STATS_FILE, JSON.stringify(trafficStats));
+    } catch (error) {
+      console.error(
+        `Traffic stats write failed: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }, 500);
+}
+
+function normalizeTrafficStats(value) {
+  const days = {};
+  const sourceDays =
+    value && typeof value === 'object' && value.days && typeof value.days === 'object'
+      ? value.days
+      : {};
+  for (const [day, raw] of Object.entries(sourceDays)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !raw || typeof raw !== 'object') continue;
+    const success = Math.max(0, Math.floor(Number(raw.success) || 0));
+    const failure = Math.max(0, Math.floor(Number(raw.failure) || 0));
+    const skipped = Math.max(0, Math.floor(Number(raw.skipped) || 0));
+    const events = {};
+    if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
+      for (const [event, count] of Object.entries(raw.events).slice(
+        0,
+        TRAFFIC_STATS_MAX_EVENTS,
+      )) {
+        const eventCount = Math.max(0, Math.floor(Number(count) || 0));
+        if (eventCount > 0) events[String(event).slice(0, 120)] = eventCount;
+      }
+    }
+    days[day] = {
+      total: Math.max(
+        success + failure + skipped,
+        Math.floor(Number(raw.total) || 0),
+      ),
+      success,
+      failure,
+      skipped,
+      events,
+    };
+  }
+  return { version: 1, days };
+}
+
+async function loadTrafficStats() {
+  let loaded = false;
+  try {
+    trafficStats = normalizeTrafficStats(
+      JSON.parse(await readFile(TRAFFIC_STATS_FILE, 'utf8')),
+    );
+    loaded = Object.keys(trafficStats.days).length > 0;
+  } catch {}
+  if (loaded) {
+    pruneTrafficStats();
+    if (Object.keys(trafficStats.days).length > 0) return;
+  }
+
+  // First run after an upgrade: seed today's counters from the retained log.
+  trafficStats = emptyTrafficStats();
+  for (const entry of trafficLog) {
+    if (entry.to === 'hertzfreerider') {
+      recordTrafficStats(entry, { schedule: false });
+    }
+  }
+  if (Object.keys(trafficStats.days).length > 0) scheduleTrafficStatsWrite();
+}
+
+async function flushTrafficFiles() {
+  if (trafficLogWriteTimer) {
+    clearTimeout(trafficLogWriteTimer);
+    trafficLogWriteTimer = undefined;
+  }
+  if (trafficStatsWriteTimer) {
+    clearTimeout(trafficStatsWriteTimer);
+    trafficStatsWriteTimer = undefined;
+  }
+  await Promise.allSettled([
+    writeFile(TRAFFIC_LOG_FILE, JSON.stringify(trafficLog)),
+    writeFile(TRAFFIC_STATS_FILE, JSON.stringify(trafficStats)),
+  ]);
+}
+
+function lastTrafficDayKeys(count, now = Date.now()) {
+  const today = new Date(now);
+  const keys = [];
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const date = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() - offset,
+    );
+    keys.push(trafficDayKey(date.getTime()));
+  }
+  return keys;
+}
+
+function buildTrafficStats(now = Date.now()) {
+  const days = lastTrafficDayKeys(7, now).map((day) => {
+    const bucket = trafficStats.days[day] ?? emptyTrafficStatsDay();
+    return { day, ...bucket, events: { ...bucket.events } };
+  });
+  const logBytes = Buffer.byteLength(JSON.stringify(trafficLog));
+  return {
+    generatedAt: now,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    today: days[days.length - 1],
+    days,
+    log: {
+      entries: trafficLog.length,
+      limit: TRAFFIC_LOG_LIMIT,
+      bytes: logBytes,
+      averageBytes: trafficLog.length ? Math.round(logBytes / trafficLog.length) : 0,
+    },
+    lastCall: lastLogsCall,
+  };
 }
 
 function scheduleTrafficLogWrite() {
@@ -964,8 +1143,7 @@ async function readBody(request) {
   return raw ? JSON.parse(raw) : {};
 }
 
-function sendJson(response, status, payload) {
-  const body = JSON.stringify(payload);
+function sendJsonBody(response, status, body) {
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
@@ -973,6 +1151,10 @@ function sendJson(response, status, payload) {
     'Access-Control-Allow-Headers': 'Content-Type, X-Kerodi-Request-Id, X-Kerodi-Client, X-Kerodi-Worker-Token',
   });
   response.end(body);
+}
+
+function sendJson(response, status, payload) {
+  sendJsonBody(response, status, JSON.stringify(payload));
 }
 
 function requestIdFor(request) {
@@ -1100,13 +1282,30 @@ const server = createServer(async (request, response) => {
     // Realtime log view. This endpoint is intentionally not itself logged on
     // the worker to avoid a feedback loop; the app records its own read.
     if (request.method === 'GET' && url.pathname === '/logs') {
+      const callStartedAt = Date.now();
+      const heapBefore = process.memoryUsage().heapUsed;
       const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 200));
       const logs = trafficLog.filter((entry) => entry.id > since).slice(-limit);
       // Report the real latest id, including 0 when the log is empty, so a
       // client with an older cursor can detect a worker restart or file reset.
       const latestId = trafficLog.length ? trafficLog[trafficLog.length - 1].id : 0;
-      sendJson(response, 200, { logs, latestId, serverTime: Date.now() });
+      const stats = buildTrafficStats(callStartedAt);
+      const body = JSON.stringify({
+        logs,
+        latestId,
+        serverTime: Date.now(),
+        stats,
+      });
+      const heapAfter = process.memoryUsage().heapUsed;
+      lastLogsCall = {
+        at: Date.now(),
+        entries: logs.length,
+        responseBytes: Buffer.byteLength(body),
+        heapDeltaBytes: Math.max(0, heapAfter - heapBefore),
+        durationMs: Date.now() - callStartedAt,
+      };
+      sendJsonBody(response, 200, body);
       return;
     }
 
@@ -1216,17 +1415,19 @@ const server = createServer(async (request, response) => {
 });
 
 let running = true;
-function shutdown() {
+async function shutdown() {
   if (!running) return;
   running = false;
+  await flushTrafficFiles().catch(() => {});
   void unlink(PID_FILE).catch(() => {});
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
 
 await loadTrafficLog();
+await loadTrafficStats();
 await writeFile(PID_FILE, String(process.pid));
 
 server.listen(CONTROL_PORT, CONTROL_HOST, () => {
@@ -1235,7 +1436,7 @@ server.listen(CONTROL_PORT, CONTROL_HOST, () => {
       `(pid ${process.pid}, poll default=${DEFAULT_POLL_SECONDS}s, refresh throttle=${ROUTE_REFRESH_SECONDS}s, ` +
       `locations TTL=${LOCATIONS_REFRESH_SECONDS}s, max backoff=${MAX_BACKOFF_SECONDS}s, ` +
       `sessions=${SESSIONS_FILE}, history=${HISTORY_FILE}, traffic log=${TRAFFIC_LOG_FILE}, ` +
-      `worker alerts=${WORKER_ALERTS_FILE})`,
+      `traffic stats=${TRAFFIC_STATS_FILE}, worker alerts=${WORKER_ALERTS_FILE})`,
   );
 });
 
