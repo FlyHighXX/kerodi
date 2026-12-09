@@ -120,16 +120,18 @@ export function FreeriderHistorySheet({
                   {expanded ? '▾' : '▸'}
                 </ThemedText>
               </View>
-              <View style={styles.recentMeta}>
-                <View style={[styles.stateBadge, { backgroundColor: STATE_COLORS[current.kind] }]}>
-                  <ThemedText style={styles.stateBadgeText}>
-                    {t(stateLabel(current.kind))}
+              {expanded ? null : (
+                <View style={styles.recentMeta}>
+                  <View style={[styles.stateBadge, { backgroundColor: STATE_COLORS[current.kind] }]}>
+                    <ThemedText style={styles.stateBadgeText}>
+                      {t(stateLabel(current.kind))}
+                    </ThemedText>
+                  </View>
+                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                    {formatHistoryDateTime(current.at)}
                   </ThemedText>
                 </View>
-                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                  {formatHistoryDateTime(current.at)}
-                </ThemedText>
-              </View>
+              )}
               {expanded ? (
                 <>
                   <View style={[styles.stateTable, { borderColor: theme.backgroundSelected }]}>
