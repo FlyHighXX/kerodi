@@ -17,6 +17,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import type { TranslationKey, TranslationOptions } from '@/lib/i18n';
 import { fetchWorkerTrafficLogs } from '@/lib/freerider-sessions';
 import {
   clearLocalTraffic,
@@ -45,7 +46,7 @@ const LEVELS = ['all', 'success', 'failure', 'skipped'] as const;
 let clearedThroughWorkerId = 0;
 
 type LevelFilter = (typeof LEVELS)[number];
-type Translate = (key: string, options?: Record<string, string | number>) => string;
+type Translate = (key: TranslationKey, options?: TranslationOptions) => string;
 
 export default function TrafficLogScreen() {
   const { t } = useI18n();

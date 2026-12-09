@@ -34,10 +34,12 @@ export default function HomeWebScreen() {
   return (
     <ThemedView style={styles.page}>
       <Head>
-        <title>KeRoDi — Hertz Freerider companion</title>
+        <title>KeRoDi — {t('Hertz Freerider companion')}</title>
         <meta
           name="description"
-          content="Browse Hertz Freeride routes, set up background listeners, and book on hertzfreerider.se."
+          content={t(
+            'Browse Hertz Freeride routes, set up background listeners, and book on hertzfreerider.se.',
+          )}
         />
       </Head>
       <View
@@ -297,7 +299,7 @@ function RoutePreview({ showFloatingAlert }: { showFloatingAlert: boolean }) {
             <ThemedText style={[styles.routeLabel, { color: theme.textSecondary }]}>
               {t('FROM')}
             </ThemedText>
-            <ThemedText style={styles.city}>Stockholm</ThemedText>
+            <ThemedText style={styles.city}>{t('Stockholm')}</ThemedText>
           </View>
 
           <View style={styles.routeTrack}>
@@ -314,13 +316,13 @@ function RoutePreview({ showFloatingAlert }: { showFloatingAlert: boolean }) {
             <ThemedText style={[styles.routeLabel, { color: theme.textSecondary }]}>
               {t('TO')}
             </ThemedText>
-            <ThemedText style={styles.city}>Göteborg</ThemedText>
+            <ThemedText style={styles.city}>{t('Göteborg')}</ThemedText>
           </View>
         </View>
 
         <View style={styles.chipRow}>
-          <Chip label="Volvo XC60" />
-          <Chip label="~5 h" />
+          <Chip label={t('Volvo XC60')} />
+          <Chip label={t('~5 h')} />
           <Chip label={t('Today')} />
         </View>
 
@@ -337,7 +339,7 @@ function RoutePreview({ showFloatingAlert }: { showFloatingAlert: boolean }) {
           <View>
             <ThemedText type="smallBold">{t('Listener active')}</ThemedText>
             <ThemedText type="small" style={{ color: theme.textSecondary }}>
-              Stockholm → Göteborg
+              {t('Stockholm → Göteborg')}
             </ThemedText>
           </View>
         </View>

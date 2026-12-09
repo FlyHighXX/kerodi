@@ -332,7 +332,7 @@ export default function FreeriderScreen() {
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <View style={styles.header}>
-          <ThemedText type="subtitle">Freerider</ThemedText>
+          <ThemedText type="subtitle">{t('Freerider')}</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
             {t('Hertz routes. Alerts are sent by the worker.')}
           </ThemedText>

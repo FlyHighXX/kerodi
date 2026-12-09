@@ -12,6 +12,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import type { TranslationKey } from '@/lib/i18n';
 import {
   buildPairPatternSummary,
   formatDetectionText,
@@ -38,7 +39,7 @@ function percent(value: number) {
   return `${Math.round(value * 100)}%`;
 }
 
-function statusLabel(status: RouteHistoryRecord['status']) {
+function statusLabel(status: RouteHistoryRecord['status']): TranslationKey {
   if (status === 'unavailable') return 'UNAVAILABLE';
   if (status === 'expired') return 'EXPIRED';
   return 'ACTIVE';
