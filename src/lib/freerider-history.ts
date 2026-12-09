@@ -18,6 +18,13 @@ export type RouteTransition = {
   kind: RouteTransitionKind;
 };
 
+export type HistoryStateKind = RouteTransitionKind | 'baseline';
+
+export type HistoryStateRow = {
+  at: number;
+  kind: HistoryStateKind;
+};
+
 export type RouteHistoryRecord = {
   id: number;
   transportOfferId: number;
@@ -242,19 +249,32 @@ export function listTopPairs(records: RouteHistoryRecord[]): PairTotal[] {
   return [...pairs.values()].sort((a, b) => b.count - a.count || b.lastAt - a.lastAt);
 }
 
-export function formatHistoryTime(timestamp: number | null | undefined) {
-  if (!timestamp) return '—';
-  return new Date(timestamp).toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+/** Chronological states for the table. Baseline rows start at first launch. */
+export function listHistoryStates(record: RouteHistoryRecord): HistoryStateRow[] {
+  const states: HistoryStateRow[] = [];
+  if (record.countsTowardPatterns === false) {
+    states.push({ at: record.discoveredAt, kind: 'baseline' });
+  }
+  const transitions = [...(record.transitions ?? [])].sort((a, b) => a.at - b.at);
+  for (const transition of transitions) {
+    states.push({ at: transition.at, kind: transition.kind });
+  }
+  if (states.length === 0) {
+    states.push({ at: record.discoveredAt, kind: 'detected' });
+  }
+  return states;
 }
 
-/** Baseline rows existed at first launch, so their detection time is unknown. */
-export function formatDetectionText(record: RouteHistoryRecord) {
-  if (record.countsTowardPatterns === false) return translate('Baseline · time unknown');
-  return translate('Detected {{time}}', { time: formatHistoryTime(record.discoveredAt) });
+export function latestHistoryState(record: RouteHistoryRecord): HistoryStateRow {
+  const states = listHistoryStates(record);
+  return states[states.length - 1];
+}
+
+export function formatHistoryDateTime(timestamp: number | null | undefined) {
+  if (!timestamp) return '—';
+  const date = new Date(timestamp);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function formatDurationMs(duration: number | null | undefined) {
@@ -273,16 +293,4 @@ export function formatDurationMs(duration: number | null | undefined) {
   return dayHours
     ? translate('{{days}}d {{hours}}h', { days, hours: dayHours })
     : translate('{{count}}d', { count: days });
-}
-
-export function formatTransitionText(transition: RouteTransition) {
-  const key =
-    transition.kind === 'available-again'
-      ? 'Available again {{time}}'
-      : transition.kind === 'detected'
-        ? 'Detected {{time}}'
-        : transition.status === 'unavailable'
-          ? 'Unavailable {{time}}'
-          : 'Expired {{time}}';
-  return translate(key, { time: formatHistoryTime(transition.at) });
 }
