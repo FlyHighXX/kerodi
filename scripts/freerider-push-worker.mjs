@@ -123,6 +123,9 @@ function recordTraffic(entry) {
     requestId: entry.requestId || undefined,
     durationMs: entry.durationMs ?? undefined,
     httpStatus: entry.httpStatus ?? undefined,
+    bytes: Number.isFinite(Number(entry.bytes))
+      ? Math.max(0, Math.floor(Number(entry.bytes)))
+      : undefined,
   };
   trafficLog.push(record);
   if (trafficLog.length > TRAFFIC_LOG_LIMIT) {
@@ -138,7 +141,7 @@ function emptyTrafficStats() {
 }
 
 function emptyTrafficStatsDay() {
-  return { total: 0, success: 0, failure: 0, skipped: 0, events: {} };
+  return { total: 0, success: 0, failure: 0, skipped: 0, bytes: null, events: {} };
 }
 
 function twoDigits(value) {
@@ -166,6 +169,10 @@ function recordTrafficStats(entry, { schedule = true } = {}) {
   if (entry.status === 'failure') bucket.failure += 1;
   else if (entry.status === 'skipped') bucket.skipped += 1;
   else bucket.success += 1;
+  const entryBytes = Number(entry.bytes);
+  if (Number.isFinite(entryBytes)) {
+    bucket.bytes = (bucket.bytes ?? 0) + Math.max(0, Math.floor(entryBytes));
+  }
   const event = String(entry.event || 'Unknown').slice(0, 120);
   bucket.events[event] = (bucket.events[event] ?? 0) + 1;
   if (Object.keys(bucket.events).length > TRAFFIC_STATS_MAX_EVENTS) {
@@ -204,6 +211,11 @@ function normalizeTrafficStats(value) {
     const success = Math.max(0, Math.floor(Number(raw.success) || 0));
     const failure = Math.max(0, Math.floor(Number(raw.failure) || 0));
     const skipped = Math.max(0, Math.floor(Number(raw.skipped) || 0));
+    const rawBytes = Number(raw.bytes);
+    const bytes =
+      raw.bytes === null || raw.bytes === undefined || !Number.isFinite(rawBytes)
+        ? null
+        : Math.max(0, Math.floor(rawBytes));
     const events = {};
     if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
       for (const [event, count] of Object.entries(raw.events).slice(
@@ -222,6 +234,7 @@ function normalizeTrafficStats(value) {
       success,
       failure,
       skipped,
+      bytes,
       events,
     };
   }
@@ -437,14 +450,23 @@ async function fetchRoutes() {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
+    const text = await response.text();
+    const bytes = Buffer.byteLength(text);
     if (!response.ok) {
       const error = new Error(`Feed returned ${response.status}`);
       error.status = response.status;
+      error.bytes = bytes;
       const retryAfter = Number(response.headers.get('retry-after'));
       if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter;
       throw error;
     }
-    const routes = normalizeRoutes(await response.json());
+    let routes;
+    try {
+      routes = normalizeRoutes(JSON.parse(text));
+    } catch (error) {
+      if (error && typeof error === 'object') error.bytes = bytes;
+      throw error;
+    }
     recordTraffic({
       from: 'worker',
       to: 'hertzfreerider',
@@ -453,6 +475,7 @@ async function fetchRoutes() {
       detail: `${response.status} · ${routes.length} routes`,
       httpStatus: response.status,
       durationMs: Date.now() - startedAt,
+      bytes,
     });
     return routes;
   } catch (error) {
@@ -464,6 +487,7 @@ async function fetchRoutes() {
       detail: error instanceof Error ? error.message : 'Feed request failed',
       httpStatus: error?.status,
       durationMs: Date.now() - startedAt,
+      bytes: error?.bytes,
     });
     throw error;
   } finally {
@@ -480,15 +504,28 @@ async function fetchLocations() {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
+    const text = await response.text();
+    const bytes = Buffer.byteLength(text);
     if (!response.ok) {
       const error = new Error(`Locations returned ${response.status}`);
       error.status = response.status;
+      error.bytes = bytes;
       const retryAfter = Number(response.headers.get('retry-after'));
       if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter;
       throw error;
     }
-    const payload = await response.json();
-    if (!Array.isArray(payload)) throw new Error('Locations response was not a list');
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch (error) {
+      if (error && typeof error === 'object') error.bytes = bytes;
+      throw error;
+    }
+    if (!Array.isArray(payload)) {
+      const error = new Error('Locations response was not a list');
+      error.bytes = bytes;
+      throw error;
+    }
 
     const byName = new Map();
     for (const item of payload) {
@@ -514,6 +551,7 @@ async function fetchLocations() {
       detail: `${response.status} · ${locations.length} stores`,
       httpStatus: response.status,
       durationMs: Date.now() - startedAt,
+      bytes,
     });
     return locations;
   } catch (error) {
@@ -525,6 +563,7 @@ async function fetchLocations() {
       detail: error instanceof Error ? error.message : 'Locations request failed',
       httpStatus: error?.status,
       durationMs: Date.now() - startedAt,
+      bytes: error?.bytes,
     });
     throw error;
   } finally {

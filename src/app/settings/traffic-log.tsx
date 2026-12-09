@@ -432,6 +432,7 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
   const [open, setOpen] = useState(Platform.OS === 'web');
   const today = stats.today;
   const callsToday = today ? today.success + today.failure : 0;
+  const usageToday = today?.bytes ?? null;
   const skippedToday = today?.skipped ?? 0;
   const maxCalls = Math.max(
     1,
@@ -450,8 +451,9 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
         <View style={styles.statsHeaderText}>
           <ThemedText type="smallBold">{t('Hertz traffic')}</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {t('{{calls}} calls today · {{skipped}} skipped', {
+            {t('{{calls}} calls today · {{size}} usage · {{skipped}} skipped', {
               calls: callsToday,
+              size: usageToday === null ? '—' : formatBytes(usageToday),
               skipped: skippedToday,
             })}
           </ThemedText>
@@ -504,6 +506,23 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
                 </View>
               );
             })}
+          </View>
+
+          <View style={styles.statsUsage}>
+            <ThemedText type="smallBold">{t('Daily usage')}</ThemedText>
+            {stats.days.map((day) => (
+              <View key={day.day} style={styles.statsUsageRow}>
+                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageDay}>
+                  {day.day.slice(5)}
+                </ThemedText>
+                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageCalls}>
+                  {t('{{count}} calls', { count: day.success + day.failure })}
+                </ThemedText>
+                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageBytes}>
+                  {day.bytes === null ? '—' : formatBytes(day.bytes)}
+                </ThemedText>
+              </View>
+            ))}
           </View>
 
           {topEvents.length > 0 ? (
@@ -781,6 +800,28 @@ const styles = StyleSheet.create({
   statsDayLabel: {
     fontSize: 10,
     lineHeight: 12,
+  },
+  statsUsage: {
+    gap: 2,
+    paddingTop: Spacing.one,
+  },
+  statsUsageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  statsUsageDay: {
+    width: 40,
+    fontSize: 11,
+  },
+  statsUsageCalls: {
+    flex: 1,
+    fontSize: 11,
+  },
+  statsUsageBytes: {
+    minWidth: 64,
+    textAlign: 'right',
+    fontSize: 11,
   },
   statsEvents: {
     gap: 2,

@@ -180,7 +180,10 @@ const sv: Record<string, string> = {
   'Live app → worker → hertzfreerider traffic. Updates while this screen is open.':
     'Live-trafik app → worker → hertzfreerider. Uppdateras medan den här skärmen är öppen.',
   'Hertz traffic': 'Hertz-trafik',
-  '{{calls}} calls today · {{skipped}} skipped': '{{calls}} anrop i dag · {{skipped}} hoppade över',
+  '{{calls}} calls today · {{size}} usage · {{skipped}} skipped':
+    '{{calls}} anrop i dag · {{size}} användning · {{skipped}} hoppade över',
+  'Daily usage': 'Daglig användning',
+  '{{count}} calls': '{{count}} anrop',
   'Show stats': 'Visa statistik',
   'Hide stats': 'Dölj statistik',
   OK: 'OK',
