@@ -19,16 +19,16 @@ import {
 import { translate } from '@/lib/i18n';
 
 const STALE_AFTER_MS = 60 * 1000;
-const AUTO_CACHE_REFRESH_MS = 30 * 1000;
 const REQUEST_TIMEOUT_MS = 15 * 1000;
 
 /**
- * Reads the worker's cached Hertz Freerider feed when the tab is opened,
- * refreshed, or while it stays focused. The app never polls hertzfreerider
+ * Reads the worker's cached Hertz Freerider feed when the tab is opened or the
+ * user taps the update notification. The app never polls hertzfreerider
  * directly; the worker throttles refreshes and serves all listeners from one
- * fetch. Focused cache reads pick up worker updates without a new Hertz fetch.
- * The displayed update time comes from the worker's last real hertz fetch, not
- * from local cache reads.
+ * fetch. Opening the tab reads the cache without a new Hertz fetch, while the
+ * update notification may trigger a throttled real fetch. The displayed update
+ * time comes from the worker's last real hertz fetch, not from local cache
+ * reads.
  *
  * New-route alerts are handled by the external push worker, not by this hook.
  * This hook only loads data for display and highlights routes that appeared
@@ -38,7 +38,6 @@ export function useFreeriderRoutes() {
   const [routes, setRoutes] = useState<RouteOffer[]>([]);
   const [locations, setLocations] = useState<FreerideLocation[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workerUnreachable, setWorkerUnreachable] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
@@ -93,25 +92,14 @@ export function useFreeriderRoutes() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!refreshReadyBanner) return;
-    const timer = setTimeout(() => setRefreshReadyBanner(false), 6000);
-    return () => clearTimeout(timer);
-  }, [refreshReadyBanner]);
-
-  const refresh = useCallback(async (options?: { force?: boolean; skipStaleCheck?: boolean; silent?: boolean }) => {
+  const refresh = useCallback(async (options?: { force?: boolean }) => {
     if (inFlightRef.current) return;
-    if (
-      !options?.force &&
-      !options?.skipStaleCheck &&
-      Date.now() - lastAttemptRef.current < STALE_AFTER_MS
-    ) {
+    if (!options?.force && Date.now() - lastAttemptRef.current < STALE_AFTER_MS) {
       return;
     }
 
     inFlightRef.current = true;
     lastAttemptRef.current = Date.now();
-    setRefreshing(!options?.silent);
     setError(null);
     if (options?.force) setRefreshReadyBanner(false);
 
@@ -185,18 +173,14 @@ export function useFreeriderRoutes() {
         lastUpdatedRef.current = fetchedAt;
         setLastUpdated(fetchedAt);
       }
-      const hadCooldown = cooldownUntilRef.current !== null;
       const nextCooldown = nextAllowedAt && nextAllowedAt > Date.now() ? nextAllowedAt : null;
       cooldownUntilRef.current = nextCooldown;
       setCooldownNow(Date.now());
       setCooldownUntil(nextCooldown);
-      if (nextCooldown) {
-        setRefreshReadyBanner(false);
-      } else if (hadCooldown && !options?.force) {
-        setRefreshReadyBanner(true);
-      }
+      setRefreshReadyBanner(false);
     } catch (cause) {
       setWorkerUnreachable(true);
+      if (options?.force) setRefreshReadyBanner(true);
       setError(
         controller.signal.aborted
           ? translate('The request timed out. Check your connection and try again.')
@@ -207,7 +191,6 @@ export function useFreeriderRoutes() {
     } finally {
       clearTimeout(timeout);
       inFlightRef.current = false;
-      setRefreshing(false);
       setLoading(false);
     }
   }, []);
@@ -221,12 +204,10 @@ export function useFreeriderRoutes() {
         cooldownUntilRef.current = null;
         setCooldownUntil(null);
         setRefreshReadyBanner(true);
-        // Read the worker cache immediately when a new fetch becomes allowed.
-        void refresh({ skipStaleCheck: true, silent: true });
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [cooldownUntil, refresh]);
+  }, [cooldownUntil]);
 
   const markAllSeen = useCallback(() => {
     // An empty feed must not clear the last known baseline.
@@ -238,18 +219,12 @@ export function useFreeriderRoutes() {
     void writeNewRouteIds([]);
   }, [routes]);
 
-  // Fetch on focus, then keep the visible list in sync with the worker cache.
-  // These reads never hit hertzfreerider; pull-to-refresh remains the only
-  // manual check that may trigger a throttled real fetch.
+  // Fetch when the tab opens. This reads the worker cache and never hits
+  // hertzfreerider; only the update notification triggers a real fetch.
   useFocusEffect(
     useCallback(() => {
       if (!hydrated) return;
       void refresh();
-      const timer = setInterval(
-        () => void refresh({ skipStaleCheck: true, silent: true }),
-        AUTO_CACHE_REFRESH_MS,
-      );
-      return () => clearInterval(timer);
     }, [hydrated, refresh]),
   );
 
@@ -261,7 +236,6 @@ export function useFreeriderRoutes() {
     routes,
     locations,
     loading,
-    refreshing,
     error,
     workerUnreachable,
     lastUpdated,
