@@ -4,7 +4,6 @@ import {
   FlatList,
   Platform,
   Pressable,
-  RefreshControl,
   StyleSheet,
   View,
 } from 'react-native';
@@ -87,7 +86,6 @@ export default function FreeriderScreen() {
   const {
     routes,
     loading,
-    refreshing,
     error,
     workerUnreachable,
     lastUpdated,
@@ -221,15 +219,6 @@ export default function FreeriderScreen() {
           <ThemedText type="smallBold">{t('Worker unreachable — showing cached routes')}</ThemedText>
         </ThemedView>
       ) : null}
-      {refreshReadyBanner ? (
-        <ThemedView type="backgroundElement" style={styles.readyBanner}>
-          <ThemedText type="smallBold">{t('Refresh allowed')}</ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('Pull down to check for new routes.')}
-          </ThemedText>
-        </ThemedView>
-      ) : null}
-
       <ThemedView type="backgroundElement" style={styles.viewFilterCard}>
         <View style={styles.rowBetween}>
           <ThemedText type="smallBold">{t('Route filter')}</ThemedText>
@@ -270,7 +259,7 @@ export default function FreeriderScreen() {
             <ThemedText type="small" themeColor="textSecondary">
               {cooldownSeconds > 0
                 ? t('Next update in {{seconds}}s', { seconds: cooldownSeconds })
-                : t('Ready for a new update')}
+                : t('Ready for update')}
             </ThemedText>
           </View>
           <View style={styles.statusActions}>
@@ -338,33 +327,58 @@ export default function FreeriderScreen() {
           </ThemedText>
         </View>
 
-        <FlatList
-          ref={listRef}
-          data={filtered}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={renderItem}
-          ListHeaderComponent={listHeader}
-          contentContainerStyle={styles.listContent}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => void refresh({ force: true })} />
-          }
-          ListEmptyComponent={
-            loading ? (
-              <View style={styles.center}>
-                <ActivityIndicator color={theme.textSecondary} />
-              </View>
-            ) : (
-              <ThemedText type="small" themeColor="textSecondary" style={styles.empty}>
-                {error
-                  ? t('No routes could be loaded.')
-                  : routes.length === 0
-                    ? t('No routes are available right now.')
-                    : t('No routes match these filters.')}
-              </ThemedText>
-            )
-          }
-          showsVerticalScrollIndicator={false}
-        />
+        <View style={styles.body}>
+          <FlatList
+            ref={listRef}
+            data={filtered}
+            keyExtractor={(item) => String(item.id)}
+            renderItem={renderItem}
+            ListHeaderComponent={listHeader}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={
+              loading ? (
+                <View style={styles.center}>
+                  <ActivityIndicator color={theme.textSecondary} />
+                </View>
+              ) : (
+                <ThemedText type="small" themeColor="textSecondary" style={styles.empty}>
+                  {error
+                    ? t('No routes could be loaded.')
+                    : routes.length === 0
+                      ? t('No routes are available right now.')
+                      : t('No routes match these filters.')}
+                </ThemedText>
+              )
+            }
+            showsVerticalScrollIndicator={false}
+          />
+          {refreshReadyBanner ? (
+            <View pointerEvents="box-none" style={styles.bannerOverlay}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('Update available')}
+                onPress={() => void refresh({ force: true })}
+                style={({ pressed }) => [
+                  styles.updateBanner,
+                  {
+                    backgroundColor: theme.backgroundElement,
+                    borderColor: theme.backgroundSelected,
+                  },
+                  pressed && styles.pressed,
+                ]}>
+                <View style={styles.updateBannerCopy}>
+                  <ThemedText type="smallBold">{t('Update available')}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {t('Tap to refresh routes.')}
+                  </ThemedText>
+                </View>
+                <ThemedText type="link" style={styles.updateBannerAction}>
+                  ↻
+                </ThemedText>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
       </SafeAreaView>
 
       {historyVisible ? (
@@ -499,6 +513,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.four,
     gap: Spacing.half,
   },
+  body: {
+    flex: 1,
+  },
   listContent: {
     gap: Spacing.two,
     paddingBottom: BottomTabInset + Spacing.four,
@@ -507,10 +524,37 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingBottom: Spacing.one,
   },
-  readyBanner: {
-    gap: Spacing.half,
-    padding: Spacing.two,
+  bannerOverlay: {
+    position: 'absolute',
+    top: Spacing.two,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    alignItems: 'center',
+  },
+  updateBanner: {
+    width: '100%',
+    maxWidth: 420,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
     borderRadius: Spacing.three,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  updateBannerCopy: {
+    flex: 1,
+    gap: Spacing.half,
+  },
+  updateBannerAction: {
+    fontSize: 20,
+    lineHeight: 22,
   },
   workerBanner: {
     padding: Spacing.two,
