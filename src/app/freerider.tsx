@@ -28,8 +28,8 @@ import {
   type RouteOffer,
 } from '@/lib/freerider';
 import {
-  formatDetectionText,
-  formatHistoryTime,
+  formatHistoryDateTime,
+  latestHistoryState,
   routeFromHistory,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
@@ -410,6 +410,12 @@ function RouteCard({
   onOpenHistory: () => void;
 }) {
   const { t } = useI18n();
+  const lastState = record ? latestHistoryState(record) : null;
+  const lastStateText = lastState
+    ? lastState.kind === 'baseline'
+      ? t('Baseline · first seen {{time}}', { time: formatHistoryDateTime(lastState.at) })
+      : t('Last change {{time}}', { time: formatHistoryDateTime(lastState.at) })
+    : null;
   const badgeLabel =
     record?.status === 'unavailable'
       ? t('UNAVAILABLE')
@@ -462,25 +468,14 @@ function RouteCard({
       <ThemedText type="small" themeColor="textSecondary">
         {t('Expires {{time}}', { time: formatLocalDateTime(route.expireTime) })}
       </ThemedText>
-      {record ? (
+      {lastStateText ? (
         <Pressable
           onPress={onOpenHistory}
           hitSlop={4}
           style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}>
           <ThemedText type="small" themeColor="textSecondary">
-            {formatDetectionText(record)}
-            {record.status === 'active' || !record.disappearedAt
-              ? ''
-              : t(' · Gone {{time}}', { time: formatHistoryTime(record.disappearedAt) })}
+            {lastStateText}
           </ThemedText>
-          {record.reappearanceCount ? (
-            <ThemedText type="small" themeColor="textSecondary">
-              {t('Seen again {{count}}×', { count: record.reappearanceCount })}
-              {record.lastReappearedAt
-                ? t(' · Last {{time}}', { time: formatHistoryTime(record.lastReappearedAt) })
-                : ''}
-            </ThemedText>
-          ) : null}
           <ThemedText type="link">{t('View full history')}</ThemedText>
         </Pressable>
       ) : null}
