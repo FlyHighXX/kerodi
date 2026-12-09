@@ -14,11 +14,11 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   buildPairPatternSummary,
-  formatDetectionText,
   formatDurationMs,
-  formatHistoryTime,
-  formatTransitionText,
+  formatHistoryDateTime,
+  listHistoryStates,
   listTopPairs,
+  type HistoryStateKind,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
 import { useI18n } from '@/providers/locale-provider';
@@ -38,10 +38,20 @@ function percent(value: number) {
   return `${Math.round(value * 100)}%`;
 }
 
-function statusLabel(status: RouteHistoryRecord['status']) {
-  if (status === 'unavailable') return 'UNAVAILABLE';
-  if (status === 'expired') return 'EXPIRED';
-  return 'ACTIVE';
+const STATE_COLORS: Record<HistoryStateKind, string> = {
+  detected: '#2E9E5B',
+  'available-again': '#1F7A8C',
+  unavailable: '#B26A00',
+  expired: '#B23A3A',
+  baseline: '#6B6F76',
+};
+
+function stateLabel(kind: HistoryStateKind) {
+  if (kind === 'available-again') return 'AVAILABLE AGAIN';
+  if (kind === 'unavailable') return 'UNAVAILABLE';
+  if (kind === 'expired') return 'EXPIRED';
+  if (kind === 'baseline') return 'BASELINE';
+  return 'DETECTED';
 }
 
 export function FreeriderHistorySheet({
@@ -81,10 +91,7 @@ export function FreeriderHistorySheet({
   const recentCard = (
     <ThemedView type="background" style={styles.card}>
       <ThemedText type="smallBold">
-        {focusedRecord ? `${focusedRecord.fromCity} → ${focusedRecord.toCity}` : t('Recent routes')}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Newest first.')}
+        {focusedRecord ? t('State history') : t('Recent routes')}
       </ThemedText>
       {focusedRecord ? null : (
         <ThemedText type="small" themeColor="textSecondary">
@@ -97,58 +104,92 @@ export function FreeriderHistorySheet({
         </ThemedText>
       ) : (
         recent.map((record) => {
-          const transitions = [...(record.transitions ?? [])].reverse();
           const expanded = expandedId === record.id;
+          const states = listHistoryStates(record);
+          const current = states[states.length - 1];
           return (
             <Pressable
               key={record.id}
               onPress={() => setExpandedId(expanded ? null : record.id)}
               style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}>
-              <View style={styles.recentCopy}>
-                <ThemedText type="small" numberOfLines={1}>
+              <View style={styles.recentTop}>
+                <ThemedText type="small" numberOfLines={1} style={styles.recentName}>
                   {record.fromCity} → {record.toCity}
                 </ThemedText>
                 <ThemedText type="small" themeColor="textSecondary">
-                  {formatDetectionText(record)}
-                  {record.status === 'active' || !record.disappearedAt
-                    ? ''
-                    : ` · ${t(statusLabel(record.status))} ${formatHistoryTime(record.disappearedAt)}`}
+                  {expanded ? '▾' : '▸'}
                 </ThemedText>
-                {record.reappearanceCount ? (
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {t('Seen again {{count}}×', { count: record.reappearanceCount })}
-                    {record.lastReappearedAt
-                      ? t(' · Last {{time}}', {
-                          time: formatHistoryTime(record.lastReappearedAt),
-                        })
-                      : ''}
+              </View>
+              <View style={styles.recentMeta}>
+                <View style={[styles.stateBadge, { backgroundColor: STATE_COLORS[current.kind] }]}>
+                  <ThemedText style={styles.stateBadgeText}>
+                    {t(stateLabel(current.kind))}
                   </ThemedText>
-                ) : null}
+                </View>
+                <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                  {formatHistoryDateTime(current.at)}
+                </ThemedText>
               </View>
               {expanded ? (
-                <View style={[styles.timeline, { borderLeftColor: theme.backgroundSelected }]}>
-                  {transitions.length === 0 ? (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {t('No state changes recorded yet.')}
-                    </ThemedText>
-                  ) : (
-                    transitions.map((transition, index) => (
+                <>
+                  <View style={[styles.stateTable, { borderColor: theme.backgroundSelected }]}>
+                    <View
+                      style={[
+                        styles.stateTableHeader,
+                        { borderBottomColor: theme.backgroundSelected },
+                      ]}>
                       <ThemedText
-                        key={`${record.id}-${transition.at}-${index}`}
-                        type="small"
-                        themeColor="textSecondary">
-                        {formatTransitionText(transition)}
+                        type="smallBold"
+                        themeColor="textSecondary"
+                        style={[styles.stateDateCell, styles.stateHeaderText]}>
+                        {t('DATE')}
                       </ThemedText>
-                    ))
-                  )}
+                      <ThemedText
+                        type="smallBold"
+                        themeColor="textSecondary"
+                        style={[styles.stateNameCell, styles.stateHeaderText]}>
+                        {t('STATE')}
+                      </ThemedText>
+                    </View>
+                    {states.map((state, index) => (
+                      <View
+                        key={`${record.id}-${state.at}-${state.kind}-${index}`}
+                        style={[
+                          styles.stateTableRow,
+                          index > 0 && {
+                            borderTopColor: theme.backgroundSelected,
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                          },
+                        ]}>
+                        <ThemedText
+                          type="code"
+                          themeColor="textSecondary"
+                          style={styles.stateDateCell}
+                          numberOfLines={1}>
+                          {formatHistoryDateTime(state.at)}
+                        </ThemedText>
+                        <View style={styles.stateNameCell}>
+                          <View
+                            style={[
+                              styles.stateBadge,
+                              { backgroundColor: STATE_COLORS[state.kind] },
+                            ]}>
+                            <ThemedText style={styles.stateBadgeText}>
+                              {t(stateLabel(state.kind))}
+                            </ThemedText>
+                          </View>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
                   {record.totalUnavailableMs ? (
-                    <ThemedText type="small" themeColor="textSecondary">
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.stateSummary}>
                       {t('Total unavailable {{duration}}', {
                         duration: formatDurationMs(record.totalUnavailableMs),
                       })}
                     </ThemedText>
                   ) : null}
-                </View>
+                </>
               ) : null}
             </Pressable>
           );
@@ -171,7 +212,7 @@ export function FreeriderHistorySheet({
 
           <ThemedText type="small" themeColor="textSecondary">
             {t(
-              'Times are when Kerodi detected the route. Hertz does not publish a posted timestamp. Routes present at first launch are marked Baseline because their true detection time is unknown.',
+              'Dates and times are when Kerodi detected the route. Hertz does not publish a posted timestamp. Routes present at first launch are marked Baseline because their true detection time is unknown.',
             )}
           </ThemedText>
 
@@ -244,7 +285,7 @@ export function FreeriderHistorySheet({
                   ) : null}
                   <ThemedText type="small" themeColor="textSecondary">
                     {t('Last detected {{time}}', {
-                      time: formatHistoryTime(summary.lastAt),
+                      time: formatHistoryDateTime(summary.lastAt),
                     })}
                   </ThemedText>
                 </>
@@ -335,16 +376,72 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.one,
   },
   recentRow: {
+    gap: Spacing.one,
     paddingVertical: Spacing.one,
   },
-  recentCopy: {
-    gap: Spacing.half,
+  recentTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
   },
-  timeline: {
-    gap: Spacing.half,
+  recentName: {
+    flex: 1,
+  },
+  recentMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.one,
+  },
+  stateTable: {
     marginTop: Spacing.one,
-    paddingLeft: Spacing.two,
-    borderLeftWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Spacing.two,
+    overflow: 'hidden',
+  },
+  stateTableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  stateTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
+  },
+  stateDateCell: {
+    width: 104,
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  stateNameCell: {
+    flex: 1,
+  },
+  stateHeaderText: {
+    fontSize: 10,
+    lineHeight: 14,
+    letterSpacing: 0.5,
+  },
+  stateBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: Spacing.one,
+    paddingVertical: 1,
+    borderRadius: Spacing.one,
+  },
+  stateBadgeText: {
+    fontSize: 10,
+    lineHeight: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  stateSummary: {
+    marginTop: Spacing.one,
   },
   pressed: {
     opacity: 0.7,
