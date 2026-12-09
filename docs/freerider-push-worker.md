@@ -21,7 +21,7 @@ The worker listens on `0.0.0.0:8787` and exposes:
 | `GET` | `/health` | — | Health check; includes worker and host memory when available |
 | `GET` | `/routes` | — | Cached normalized feed only; bootstraps once if the worker has never fetched |
 | `GET` | `/locations` | — | Worker-owned store list; fetches Hertz at most once per locations TTL |
-| `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for pull-to-refresh |
+| `POST` | `/poll-now` | `{}` | Throttled manual refresh + alert processing for the app update notification |
 | `POST` | `/` | `{ token, from, to }` | Legacy preferences ack from older app builds; does not start a listener |
 | `POST` | `/start` | `{ token, from, to, durationMinutes, excludeCountry? }` | Start a listener with a fresh baseline |
 | `POST` | `/stop` | `{ token, id }` | Stop one listener |
@@ -33,9 +33,9 @@ The worker listens on `0.0.0.0:8787` and exposes:
 
 `GET /health` returns the active session count plus a `memory` block. `workerRssMiB` and `workerHeapUsedMiB` come from the worker process; `hostTotalMiB` and `hostAvailableMiB` come from `/proc/meminfo` when the host exposes it. **Settings → Worker connection → Test** displays the worker RSS and host RAM, which makes it possible to check the 8 GB host without opening a shell. The watchdog health request uses the same endpoint and records the worker and host figures in the shared traffic log.
 
-All fetches — scheduled polls, Start baselines, and pull-to-refresh — share one throttle of `ROUTE_REFRESH_SECONDS` (default 60s). Normal app reads use `/routes` and do not fetch hertzfreerider. Scheduled polls add ±10% jitter. Feed errors back off exponentially up to `MAX_BACKOFF_SECONDS` (default 600s), and `Retry-After` is honoured. With one active listener this is about 1,440 hertz requests/day instead of 8,640.
+All fetches — scheduled polls, Start baselines, and manual app update checks — share one throttle of `ROUTE_REFRESH_SECONDS` (default 60s). Normal app reads use `/routes` and do not fetch hertzfreerider. Scheduled polls add ±10% jitter. Feed errors back off exponentially up to `MAX_BACKOFF_SECONDS` (default 600s), and `Retry-After` is honoured. With one active listener this is about 1,440 hertz requests/day instead of 8,640.
 
-Both `/routes` and `/poll-now` return `nextAllowedAt`: the earliest epoch ms when another real Hertz fetch is allowed. It is the later of the normal throttle and any failure backoff. The app shows **Next update in {{seconds}}s** while this cooldown is active, **Ready for a new update** once it has passed, and a brief in-app banner when a refresh becomes allowed. Pulling to refresh during the cooldown returns the cached feed without making a Hertz request.
+Both `/routes` and `/poll-now` return `nextAllowedAt`: the earliest epoch ms when another real Hertz fetch is allowed. It is the later of the normal throttle and any failure backoff. The app shows **Next update in {{seconds}}s** while this cooldown is active and **Ready for update** once it has passed. A floating update notification appears at the top of the route list; it stays until tapped and triggers the manual check. The app does not poll on a background timer, so the list otherwise refreshes only when the tab is opened. Forced checks during the cooldown return the cached feed without making a Hertz request.
 
 The store list is also worker-owned. `/locations` caches the full Hertz locations response for `LOCATIONS_REFRESH_SECONDS` (default seven days) and returns the same `fetchedAt`/`nextAllowedAt` shape. Devices keep a seven-day local copy as an offline fallback, so a fresh cache makes no app → worker request at all. With many users, Hertz still sees at most one locations request per TTL: device caches absorb reads and the worker throttle absorbs misses. Location errors back off from 60s up to `MAX_BACKOFF_SECONDS` and honour `Retry-After`.
 
