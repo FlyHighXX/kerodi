@@ -434,9 +434,9 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
   const callsToday = today ? today.success + today.failure : 0;
   const usageToday = today?.bytes ?? null;
   const skippedToday = today?.skipped ?? 0;
-  const maxCalls = Math.max(
+  const maxUsage = Math.max(
     1,
-    ...stats.days.map((day) => day.success + day.failure),
+    ...stats.days.map((day) => day.bytes ?? 0),
   );
   const topEvents = today
     ? Object.entries(today.events)
@@ -484,45 +484,43 @@ function TrafficStatsPanel({ stats }: { stats: WorkerTrafficStats }) {
             <StatBlock label={t('SkipShort')} value={skippedToday} color={SKIPPED_COLOR} />
           </View>
 
-          <View style={styles.statsDays}>
-            {stats.days.map((day) => {
-              const calls = day.success + day.failure;
-              const height = Math.max(2, Math.round((calls / maxCalls) * 32));
-              return (
-                <View key={day.day} style={styles.statsDay}>
-                  <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayCount}>
-                    {calls}
-                  </ThemedText>
-                  <View
-                    style={[
-                      styles.statsBarTrack,
-                      { backgroundColor: theme.backgroundSelected },
-                    ]}>
-                    <View style={[styles.statsBar, { height }]} />
+          <View style={styles.statsUsageChart}>
+            <ThemedText type="smallBold">{t('Daily usage (MiB)')}</ThemedText>
+            <View style={styles.statsDays}>
+              {stats.days.map((day) => {
+                const usage = day.bytes;
+                const height =
+                  usage === null ? 2 : Math.max(2, Math.round((usage / maxUsage) * 32));
+                return (
+                  <View key={day.day} style={styles.statsDay}>
+                    <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayCount}>
+                      {usage === null ? '—' : formatMiB(usage)}
+                    </ThemedText>
+                    <View
+                      style={[
+                        styles.statsBarTrack,
+                        { backgroundColor: theme.backgroundSelected },
+                      ]}>
+                      <View
+                        style={[
+                          styles.statsBar,
+                          {
+                            height,
+                            backgroundColor:
+                              usage === null || usage === 0
+                                ? theme.textSecondary
+                                : SUCCESS_COLOR,
+                          },
+                        ]}
+                      />
+                    </View>
+                    <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayLabel}>
+                      {day.day.slice(5)}
+                    </ThemedText>
                   </View>
-                  <ThemedText type="code" themeColor="textSecondary" style={styles.statsDayLabel}>
-                    {day.day.slice(5)}
-                  </ThemedText>
-                </View>
-              );
-            })}
-          </View>
-
-          <View style={styles.statsUsage}>
-            <ThemedText type="smallBold">{t('Daily usage')}</ThemedText>
-            {stats.days.map((day) => (
-              <View key={day.day} style={styles.statsUsageRow}>
-                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageDay}>
-                  {day.day.slice(5)}
-                </ThemedText>
-                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageCalls}>
-                  {t('{{count}} calls', { count: day.success + day.failure })}
-                </ThemedText>
-                <ThemedText type="code" themeColor="textSecondary" style={styles.statsUsageBytes}>
-                  {day.bytes === null ? '—' : formatBytes(day.bytes)}
-                </ThemedText>
-              </View>
-            ))}
+                );
+              })}
+            </View>
           </View>
 
           {topEvents.length > 0 ? (
@@ -591,6 +589,14 @@ function formatBytes(value: number) {
   if (value < 1024) return `${Math.round(value)} B`;
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
   return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function formatMiB(value: number) {
+  const mib = value / (1024 * 1024);
+  if (!Number.isFinite(mib) || mib <= 0) return '0';
+  if (mib < 0.1) return '<0.1';
+  if (mib >= 100) return `${Math.round(mib)}`;
+  return mib.toFixed(1);
 }
 
 function LogHeader({ wideTimestamp }: { wideTimestamp: boolean }) {
@@ -801,27 +807,9 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 12,
   },
-  statsUsage: {
+  statsUsageChart: {
     gap: 2,
     paddingTop: Spacing.one,
-  },
-  statsUsageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  statsUsageDay: {
-    width: 40,
-    fontSize: 11,
-  },
-  statsUsageCalls: {
-    flex: 1,
-    fontSize: 11,
-  },
-  statsUsageBytes: {
-    minWidth: 64,
-    textAlign: 'right',
-    fontSize: 11,
   },
   statsEvents: {
     gap: 2,

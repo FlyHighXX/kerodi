@@ -182,8 +182,7 @@ const sv: Record<string, string> = {
   'Hertz traffic': 'Hertz-trafik',
   '{{calls}} calls today · {{size}} usage · {{skipped}} skipped':
     '{{calls}} anrop i dag · {{size}} användning · {{skipped}} hoppade över',
-  'Daily usage': 'Daglig användning',
-  '{{count}} calls': '{{count}} anrop',
+  'Daily usage (MiB)': 'Daglig användning (MiB)',
   'Show stats': 'Visa statistik',
   'Hide stats': 'Dölj statistik',
   OK: 'OK',
