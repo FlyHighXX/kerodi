@@ -13,6 +13,7 @@ export type TrafficLogEntry = {
   requestId?: string;
   durationMs?: number;
   httpStatus?: number;
+  bytes?: number;
 };
 
 export type WorkerTrafficEntry = Omit<TrafficLogEntry, 'id'> & { id: number };
@@ -24,6 +25,7 @@ export type WorkerTrafficDayStats = {
   success: number;
   failure: number;
   skipped: number;
+  bytes: number | null;
   events: Record<string, number>;
 };
 
@@ -158,6 +160,8 @@ function normalizeTrafficDay(value: unknown): WorkerTrafficDayStats | null {
   const success = Math.max(0, Math.floor(finiteNumber(raw.success) ?? 0));
   const failure = Math.max(0, Math.floor(finiteNumber(raw.failure) ?? 0));
   const skipped = Math.max(0, Math.floor(finiteNumber(raw.skipped) ?? 0));
+  const rawBytes = finiteNumber(raw.bytes);
+  const bytes = rawBytes === null ? null : Math.max(0, Math.floor(rawBytes));
   const events: Record<string, number> = {};
   if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
     for (const [event, count] of Object.entries(raw.events as Record<string, unknown>)) {
@@ -171,6 +175,7 @@ function normalizeTrafficDay(value: unknown): WorkerTrafficDayStats | null {
     success,
     failure,
     skipped,
+    bytes,
     events,
   };
 }

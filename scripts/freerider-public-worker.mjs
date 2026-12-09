@@ -116,8 +116,20 @@ async function fetchJson(url) {
   const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
     const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
-    if (!response.ok) throw new Error(`Upstream returned ${response.status}`);
-    return await response.json();
+    const text = await response.text();
+    const bytes = new TextEncoder().encode(text).byteLength;
+    if (!response.ok) {
+      const error = new Error(`Upstream returned ${response.status}`);
+      error.status = response.status;
+      error.bytes = bytes;
+      throw error;
+    }
+    try {
+      return { data: JSON.parse(text), bytes };
+    } catch (error) {
+      if (error && typeof error === 'object') error.bytes = bytes;
+      throw error;
+    }
   } finally {
     clearTimeout(timeout);
   }
@@ -141,7 +153,7 @@ function emptyTrafficStats() {
 }
 
 function emptyTrafficStatsDay() {
-  return { total: 0, success: 0, failure: 0, skipped: 0, events: {} };
+  return { total: 0, success: 0, failure: 0, skipped: 0, bytes: null, events: {} };
 }
 
 function trafficDayKey(at) {
@@ -185,6 +197,11 @@ function normalizeTrafficStats(value) {
     const success = Math.max(0, Math.floor(Number(raw.success) || 0));
     const failure = Math.max(0, Math.floor(Number(raw.failure) || 0));
     const skipped = Math.max(0, Math.floor(Number(raw.skipped) || 0));
+    const rawBytes = Number(raw.bytes);
+    const bytes =
+      raw.bytes === null || raw.bytes === undefined || !Number.isFinite(rawBytes)
+        ? null
+        : Math.max(0, Math.floor(rawBytes));
     const events = {};
     if (raw.events && typeof raw.events === 'object' && !Array.isArray(raw.events)) {
       for (const [event, count] of Object.entries(raw.events).slice(0, TRAFFIC_STATS_MAX_EVENTS)) {
@@ -197,6 +214,7 @@ function normalizeTrafficStats(value) {
       success,
       failure,
       skipped,
+      bytes,
       events,
     };
   }
@@ -210,6 +228,10 @@ function updateTrafficStats(stats, entry, { prune = true } = {}) {
   if (entry.status === 'failure') bucket.failure += 1;
   else if (entry.status === 'skipped') bucket.skipped += 1;
   else bucket.success += 1;
+  const entryBytes = Number(entry.bytes);
+  if (Number.isFinite(entryBytes)) {
+    bucket.bytes = (bucket.bytes ?? 0) + Math.max(0, Math.floor(entryBytes));
+  }
   const event = String(entry.event || 'Unknown').slice(0, 120);
   bucket.events[event] = (bucket.events[event] ?? 0) + 1;
   if (Object.keys(bucket.events).length > TRAFFIC_STATS_MAX_EVENTS) {
@@ -265,6 +287,9 @@ async function recordTraffic(env, entry) {
       requestId: entry.requestId || undefined,
       durationMs: entry.durationMs || undefined,
       httpStatus: entry.httpStatus || undefined,
+      bytes: Number.isFinite(Number(entry.bytes))
+        ? Math.max(0, Math.floor(Number(entry.bytes)))
+        : undefined,
     };
     const writes = [
       writeJsonKv(env, TRAFFIC_LOG_KEY, [...previous, record].slice(-TRAFFIC_LOG_LIMIT)),
@@ -424,8 +449,11 @@ async function reconcileHistory(env, routes, now) {
 async function fetchRoutes(env) {
   const startedAt = Date.now();
   let routes;
+  let bytes = 0;
   try {
-    routes = normalizeRoutes(await fetchJson(API_URL));
+    const response = await fetchJson(API_URL);
+    bytes = response.bytes;
+    routes = normalizeRoutes(response.data);
   } catch (error) {
     await recordTraffic(env, {
       from: 'worker',
@@ -434,6 +462,7 @@ async function fetchRoutes(env) {
       status: 'failure',
       detail: error instanceof Error ? error.message : 'Feed request failed',
       durationMs: Date.now() - startedAt,
+      bytes: error?.bytes,
     });
     throw error;
   }
@@ -448,6 +477,7 @@ async function fetchRoutes(env) {
     status: 'success',
     detail: `${routes.length} routes`,
     durationMs: Date.now() - startedAt,
+    bytes,
   });
   return { routes, fetchedAt, history, reappearedIds };
 }
@@ -775,7 +805,8 @@ async function handleFetch(request, env) {
   if (request.method === 'GET' && url.pathname === '/locations') {
     const startedAt = Date.now();
     try {
-      const locations = normalizeLocations(await fetchJson(LOCATIONS_URL));
+      const response = await fetchJson(LOCATIONS_URL);
+      const locations = normalizeLocations(response.data);
       const fetchedAt = Date.now();
       await recordTraffic(env, {
         from: 'worker',
@@ -784,6 +815,7 @@ async function handleFetch(request, env) {
         status: 'success',
         detail: `${locations.length} stores`,
         durationMs: Date.now() - startedAt,
+        bytes: response.bytes,
       });
       return json(200, { locations, fetchedAt, refreshed: true, nextAllowedAt: fetchedAt + 7 * 24 * 60 * 60 * 1000 });
     } catch (error) {
@@ -794,6 +826,7 @@ async function handleFetch(request, env) {
         status: 'failure',
         detail: error instanceof Error ? error.message : 'Locations request failed',
         durationMs: Date.now() - startedAt,
+        bytes: error?.bytes,
       });
       return json(503, { error: error instanceof Error ? error.message : 'Locations request failed' });
     }
