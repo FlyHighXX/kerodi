@@ -129,6 +129,12 @@ const sv = {
   'Worker reachable.': 'Workern är nåbar.',
   'Worker RAM: {{used}}': 'Worker-RAM: {{used}}',
   'Host RAM: {{available}} free of {{total}}': 'Värdens RAM: {{available}} ledigt av {{total}}',
+  'New Freerider routes': 'Nya Freerider-rutter',
+  'Alerts for new routes matching your From/To search':
+    'Aviseringar för nya rutter som matchar ditt FRÅN/TILL-sök',
+  'Worker status': 'Worker-status',
+  'Alerts when the Freerider worker is unreachable or recovers':
+    'Aviseringar när Freerider-workern inte kan nås eller blir nåbar igen',
   'Worker unreachable — showing cached routes':
     'Arbetaren kan inte nås — visar sparade rutter',
   'Could not reach the worker. Check the URL and network.':

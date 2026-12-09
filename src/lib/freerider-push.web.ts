@@ -49,7 +49,7 @@ export async function readStoredFreeriderPushToken() {
   }
 }
 
-export async function registerFreeriderPushToken() {
+export async function registerFreeriderPushToken(_locale?: 'en' | 'sv') {
   if (!canUseWebPush()) return null;
 
   // iOS requires permission to be requested from a direct user action. Start
@@ -84,8 +84,8 @@ export async function registerFreeriderPushToken() {
   return token;
 }
 
-export async function ensureFreeriderPushToken() {
-  return registerFreeriderPushToken();
+export async function ensureFreeriderPushToken(locale: 'en' | 'sv' = 'en') {
+  return registerFreeriderPushToken(locale);
 }
 
 export function addFreeriderNotificationOpenListener(onOpen: () => void) {

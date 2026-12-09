@@ -3,6 +3,12 @@ import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
+import {
+  deviceLocale,
+  translatorFor,
+  type AppLocale,
+} from '@/lib/i18n';
+
 const PUSH_TOKEN_KEY = 'kerodi.freerider.push-token.v1';
 export const FREERIDER_NOTIFICATION_CHANNEL = 'freerider';
 export const WORKER_NOTIFICATION_CHANNEL = 'worker';
@@ -16,28 +22,33 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export async function registerFreeriderPushToken() {
+async function configureAndroidNotificationChannels(locale: AppLocale = deviceLocale()) {
+  if (Platform.OS !== 'android') return;
+  const t = translatorFor(locale);
+
+  await Notifications.setNotificationChannelAsync(FREERIDER_NOTIFICATION_CHANNEL, {
+    name: t('New Freerider routes'),
+    description: t('Alerts for new routes matching your From/To search'),
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#FFCC00',
+    sound: 'default',
+  });
+
+  await Notifications.setNotificationChannelAsync(WORKER_NOTIFICATION_CHANNEL, {
+    name: t('Worker status'),
+    description: t('Alerts when the Freerider worker is unreachable or recovers'),
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#FF9800',
+    sound: 'default',
+  });
+}
+
+export async function registerFreeriderPushToken(locale: AppLocale = deviceLocale()) {
   if (Platform.OS === 'web') return null;
 
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(FREERIDER_NOTIFICATION_CHANNEL, {
-      name: 'New Freerider routes',
-      description: 'Alerts for new routes matching your From/To search',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#FFCC00',
-      sound: 'default',
-    });
-
-    await Notifications.setNotificationChannelAsync(WORKER_NOTIFICATION_CHANNEL, {
-      name: 'Worker status',
-      description: 'Alerts when the Freerider worker is unreachable or recovers',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#FF9800',
-      sound: 'default',
-    });
-  }
+  await configureAndroidNotificationChannels(locale);
 
   const { status } = await Notifications.getPermissionsAsync();
   const finalStatus =
@@ -65,10 +76,11 @@ export async function readStoredFreeriderPushToken() {
  * use. Feed checks happen in the external worker; the app only registers the
  * token used by listeners started on the Freerider tab.
  */
-export async function ensureFreeriderPushToken() {
+export async function ensureFreeriderPushToken(locale: AppLocale = deviceLocale()) {
+  await configureAndroidNotificationChannels(locale);
   const stored = await readStoredFreeriderPushToken();
   if (stored) return stored;
-  return registerFreeriderPushToken();
+  return registerFreeriderPushToken(locale);
 }
 
 export function addFreeriderNotificationOpenListener(onOpen: () => void) {

@@ -13,6 +13,7 @@ import { createServer } from 'node:http';
 import { dirname } from 'node:path';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 
+import { routePushMessage } from './lib/push-i18n.mjs';
 import { sendPushNotification, webPushPublicKey } from './lib/push-sender.mjs';
 
 const API_URL = 'https://hertzfreerider.se/api/transport-routes/';
@@ -937,6 +938,7 @@ function publicSession(session) {
     durationMinutes: session.durationMinutes,
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
+    locale: session.locale === 'sv' ? 'sv' : 'en',
   };
 }
 
@@ -950,6 +952,7 @@ async function startSession(input) {
     typeof input.excludeCountry === 'string' ? input.excludeCountry.trim().toUpperCase() : '';
   const durationMinutes = clampMinutes(input.durationMinutes ?? 60);
   const pollSeconds = clampSeconds(input.pollSeconds ?? DEFAULT_POLL_SECONDS);
+  const locale = input.locale === 'sv' ? 'sv' : 'en';
 
   // Baseline at start so existing routes never produce an immediate alert.
   // Reuse the worker cache or throttle a fresh fetch through ensureFreshRoutes.
@@ -971,6 +974,7 @@ async function startSession(input) {
     existing.pollSeconds = pollSeconds;
     existing.expiresAt = expiresAt;
     existing.excludeCountry = excludeCountry;
+    existing.locale = locale;
     existing.seenRouteIds = currentIds;
     if (!Array.isArray(existing.notifiedReappearanceKeys)) {
       existing.notifiedReappearanceKeys = [];
@@ -989,6 +993,7 @@ async function startSession(input) {
     pollSeconds,
     createdAt: now,
     expiresAt,
+    locale,
     seenRouteIds: currentIds,
     notifiedReappearanceKeys: [],
   };
@@ -1017,21 +1022,9 @@ async function listSessions(token) {
     .sort((a, b) => a.createdAt - b.createdAt);
 }
 
-async function sendPush(token, matches, kind = 'new') {
+async function sendPush(token, matches, kind = 'new', locale = 'en') {
   const first = matches[0];
-  const availableAgain = kind === 'available-again';
-  const title = availableAgain
-    ? matches.length === 1
-      ? 'Freerider route available again'
-      : `${matches.length} Freerider routes available again`
-    : matches.length === 1
-      ? 'New Freerider route'
-      : `${matches.length} new Freerider routes`;
-  const summary =
-    matches.length === 1
-      ? `${first.pickupName} → ${first.returnName}`
-      : `${first.pickupName} → ${first.returnName} and ${matches.length - 1} more`;
-  const body = availableAgain ? `Back: ${summary}` : summary;
+  const { title, body } = routePushMessage(locale, matches, kind);
 
   return sendPushNotification({
     token,
@@ -1048,18 +1041,19 @@ async function sendPush(token, matches, kind = 'new') {
   });
 }
 
-function addToGroup(grouped, token, route) {
-  const existing = grouped.get(token) ?? new Map();
-  if (!existing.has(route.id)) existing.set(route.id, route);
-  grouped.set(token, existing);
+function addToGroup(grouped, token, route, locale = 'en') {
+  const key = `${token}\0${locale}`;
+  const group = grouped.get(key) ?? { token, locale, routes: new Map() };
+  if (!group.routes.has(route.id)) group.routes.set(route.id, route);
+  grouped.set(key, group);
 }
 
 async function sendGroups(grouped, kind) {
-  for (const [token, routeMap] of grouped) {
-    const matches = [...routeMap.values()];
+  for (const group of grouped.values()) {
+    const matches = [...group.routes.values()];
     const startedAt = Date.now();
     try {
-      const provider = await sendPush(token, matches, kind);
+      const provider = await sendPush(group.token, matches, kind, group.locale);
       const suffix = kind === 'available-again' ? ' available again' : ' new';
       console.log(`Sent alert for ${matches.length}${suffix} route(s).`);
       recordTraffic({
@@ -1122,6 +1116,7 @@ async function pollOnce(prefetchedFeed) {
   };
 
   for (const session of sessions) {
+    const locale = session.locale === 'sv' ? 'sv' : 'en';
     const seen = new Set(
       Array.isArray(session.seenRouteIds)
         ? session.seenRouteIds.filter((id) => typeof id === 'number')
@@ -1158,11 +1153,11 @@ async function pollOnce(prefetchedFeed) {
       const key = `${route.id}:${transitionAt(route.id)}`;
       if (notified.has(key)) continue;
       notified.add(key);
-      addToGroup(againGroups, session.token, route);
+      addToGroup(againGroups, session.token, route, locale);
     }
     session.notifiedReappearanceKeys = [...notified].slice(-200);
 
-    for (const route of newMatches) addToGroup(newGroups, session.token, route);
+    for (const route of newMatches) addToGroup(newGroups, session.token, route, locale);
   }
 
   await writeSessions(sessions);

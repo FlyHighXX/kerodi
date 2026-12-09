@@ -6,6 +6,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 
+import { workerAlertMessage } from './lib/push-i18n.mjs';
 import { sendPushNotification } from './lib/push-sender.mjs';
 
 const RUN_DIR = process.env.KERODI_RUN_DIR ?? `${process.env.HOME ?? '.'}/.kerodi`;
@@ -13,7 +14,7 @@ const ALERTS_FILE =
   process.env.WORKER_ALERTS_FILE ?? `${RUN_DIR}/worker-alerts.json`;
 const LOG_FILE = process.env.WORKER_ALERTS_LOG_FILE ?? `${RUN_DIR}/worker-alerts.log`;
 function emptyState() {
-  return { tokens: [], downSince: null, notifiedDown: false };
+  return { tokens: [], downSince: null, notifiedDown: false, locales: {} };
 }
 
 async function readState() {
@@ -26,6 +27,10 @@ async function readState() {
         : [],
       downSince: Number.isFinite(parsed.downSince) ? parsed.downSince : null,
       notifiedDown: parsed.notifiedDown === true,
+      locales:
+        parsed.locales && typeof parsed.locales === 'object' && !Array.isArray(parsed.locales)
+          ? parsed.locales
+          : {},
     };
   } catch {
     return emptyState();
@@ -57,9 +62,11 @@ async function sendPush(token, title, body, kind) {
   return true;
 }
 
-async function notify(state, title, body, kind) {
-  await appendLog(`${kind}: ${title} — ${body}`);
+async function notify(state, kind) {
+  const locales = state.locales ?? {};
   for (const token of state.tokens) {
+    const { title, body } = workerAlertMessage(locales[token] === 'sv' ? 'sv' : 'en', kind);
+    await appendLog(`${kind}: ${title} — ${body}`);
     try {
       await sendPush(token, title, body, kind);
       await appendLog(`${kind}: push sent (${token.slice(0, 24)}…)`);
@@ -83,12 +90,7 @@ if (command === 'status') {
   if (state.downSince === null) await appendLog('down: worker unreachable detected');
   const next = { ...state, downSince: started };
   if (!state.notifiedDown) {
-    await notify(
-      next,
-      'Worker unreachable',
-      'Freerider routes may be stale. The watchdog will try to restart the worker.',
-      'worker-down',
-    );
+    await notify(next, 'worker-down');
     next.notifiedDown = state.tokens.length > 0;
   }
   await writeState(next);
@@ -97,12 +99,7 @@ if (command === 'status') {
     process.stdout.write(`${JSON.stringify(state)}\n`);
   } else {
     await appendLog('up: worker reachable again');
-    await notify(
-      state,
-      'Worker reachable again',
-      'Freerider route updates have resumed.',
-      'worker-up',
-    );
+    await notify(state, 'worker-up');
     await writeState(emptyState());
   }
 } else {
