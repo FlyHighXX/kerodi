@@ -4,9 +4,12 @@ import { I18n } from 'i18n-js';
 export type AppLocale = 'en' | 'sv';
 
 /** Swedish UI strings. Keys are the English source strings so missing keys fall back to English. */
-const sv: Record<string, string> = {
+const sv = {
   Home: 'Hem',
   Settings: 'Inställningar',
+  'Page not found': 'Sidan hittades inte',
+  'The page you opened does not exist.': 'Sidan du öppnade finns inte.',
+  'Go home': 'Gå hem',
   'Your Hertz Freerider companion.': 'Din följeslagare för Hertz Freerider.',
   FREERIDER: 'FREERIDER',
   'Browse available Hertz Freeride routes, filter by pickup and return, and listen for new offers.':
@@ -45,6 +48,13 @@ const sv: Record<string, string> = {
     'Kerodi bevakar flödet. Hertz hanterar bokningen.',
   'Hertz Freerider companion': 'Hertz Freerider-följeslagare',
   'Hertz site': 'Hertz-sajten',
+  'Browse Hertz Freeride routes, set up background listeners, and book on hertzfreerider.se.':
+    'Bläddra bland Hertz Freeride-rutter, konfigurera bakgrundslyssnare och boka på hertzfreerider.se.',
+  Stockholm: 'Stockholm',
+  Göteborg: 'Göteborg',
+  'Stockholm → Göteborg': 'Stockholm → Göteborg',
+  'Volvo XC60': 'Volvo XC60',
+  '~5 h': '~5 h',
   'EXAMPLE ROUTE': 'EXEMPELRUTT',
   Today: 'I dag',
   'Listener active': 'Bevakning aktiv',
@@ -103,13 +113,25 @@ const sv: Record<string, string> = {
   'Could not save the worker URL.': 'Kunde inte spara worker-URL:en.',
   'Could not reset the worker URL.': 'Kunde inte återställa worker-URL:en.',
   'Save the URL before testing it.': 'Spara URL:en innan du testar den.',
+  'Save the URL and token before testing it.': 'Spara URL:en och token innan du testar.',
+  'Save token': 'Spara token',
+  'Set WORKER_TOKEN on worker and enter it here':
+    'Ange WORKER_TOKEN på workern och skriv in den här',
+  'Worker token (optional)': 'Worker-token (valfri)',
   'Worker reachable.': 'Workern är nåbar.',
   'Worker RAM: {{used}}': 'Worker-RAM: {{used}}',
   'Host RAM: {{available}} free of {{total}}': 'Värdens RAM: {{available}} ledigt av {{total}}',
+  'New Freerider routes': 'Nya Freerider-rutter',
+  'Alerts for new routes matching your From/To search':
+    'Aviseringar för nya rutter som matchar ditt FRÅN/TILL-sök',
+  'Worker status': 'Worker-status',
+  'Alerts when the Freerider worker is unreachable or recovers':
+    'Aviseringar när Freerider-workern inte kan nås eller blir nåbar igen',
   'Worker unreachable — showing cached routes':
     'Arbetaren kan inte nås — visar sparade rutter',
   'Could not reach the worker. Check the URL and network.':
     'Kunde inte nå workern. Kontrollera URL:en och nätverket.',
+  Freerider: 'Freerider',
   'Freerider settings': 'Freerider-inställningar',
   'Used by the routes tab and the new-route watcher.':
     'Används av rutten och bevakningen av nya rutter.',
@@ -154,6 +176,8 @@ const sv: Record<string, string> = {
   'Worker connection': 'Worker-anslutning',
   'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Tailscale must be connected; no worker token is needed. Notifications are set up automatically the first time you start a listener on the Freerider tab.':
     'Adressen till datorn som kör Freerider-workern. Nya installationer är förifyllda med http://100.77.0.70:8787 och sparas per enhet. Tailscale måste vara anslutet; ingen worker-token behövs. Aviseringar aktiveras automatiskt första gången du startar en bevakning på fliken Freerider.',
+  'Address of the machine running the Freerider worker. Fresh installs are pre-filled with http://100.77.0.70:8787 and saved per device. Use HTTPS when exposed publicly. An optional worker token protects worker requests. Notification permission is requested automatically when needed.':
+    'Adressen till datorn som kör Freerider-workern. Nya installationer är förifyllda med http://100.77.0.70:8787 och sparas per enhet. Använd HTTPS när den exponeras publikt. En valfri worker-token skyddar worker-förfrågningar. Aviseringsbehörighet begärs automatiskt vid behov.',
   'Saved: {{url}}': 'Sparad: {{url}}',
   'No worker URL saved yet.': 'Ingen worker-URL sparad ännu.',
   'Worker-down alerts': 'Worker-aviseringar',
@@ -196,7 +220,7 @@ const sv: Record<string, string> = {
   Info: 'Info',
   Error: 'Fel',
   Skip: 'Hoppad över',
-  SkipShort: 'Skip',
+  SkipShort: 'Hopp.',
   TIME: 'TID',
   LEVEL: 'NIVÅ',
   SEND: 'SÄND',
@@ -249,6 +273,8 @@ const sv: Record<string, string> = {
   'Unexpected locations response from hertzfreerider.se':
     'Oväntat svar för platser från hertzfreerider.se',
   'Could not load routes.': 'Kunde inte ladda rutter.',
+  'Unknown pickup': 'Okänd upphämtning',
+  'Unknown return': 'Okänd återlämning',
   'The request timed out. Check your connection and try again.':
     'Förfrågan tog för lång tid. Kontrollera din anslutning och försök igen.',
 
@@ -286,14 +312,23 @@ const sv: Record<string, string> = {
   Reload: 'Ladda om',
   Route: 'Rutt',
   'Try editing': 'Prova att redigera',
-};
+} satisfies Record<string, string>;
+
+export type TranslationKey = keyof typeof sv;
+export type TranslationOptions = Record<string, string | number>;
 
 export function resolveLocale(languageCode?: string | null): AppLocale {
-  return languageCode === 'sv' ? 'sv' : 'en';
+  const normalized = languageCode?.trim().toLowerCase().replace(/_/g, '-') ?? '';
+  return normalized === 'sv' || normalized.startsWith('sv-') ? 'sv' : 'en';
+}
+
+function deviceLanguageCode(): string | null | undefined {
+  const firstLocale = getLocales()[0];
+  return firstLocale?.languageCode ?? firstLocale?.languageTag;
 }
 
 export function deviceLocale(): AppLocale {
-  return resolveLocale(getLocales()[0]?.languageCode);
+  return resolveLocale(deviceLanguageCode());
 }
 
 function createTranslator(locale: AppLocale) {
@@ -310,13 +345,13 @@ const translators: Record<AppLocale, I18n> = {
 };
 
 export function translatorFor(locale: AppLocale) {
-  return (key: string, options?: Record<string, string | number>): string => {
+  return (key: TranslationKey, options?: TranslationOptions): string => {
     const instance = translators[locale];
-    const value = instance.t(key, { ...(options ?? {}), defaultValue: options?.defaultValue ?? key });
+    const value = instance.t(key, { ...(options ?? {}), defaultValue: key });
     return typeof value === 'string' ? value : key;
   };
 }
 
-export function translate(key: string, options?: Record<string, string | number>): string {
+export function translate(key: TranslationKey, options?: TranslationOptions): string {
   return translatorFor(deviceLocale())(key, options);
 }

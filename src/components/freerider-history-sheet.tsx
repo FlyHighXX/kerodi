@@ -12,6 +12,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import type { TranslationKey } from '@/lib/i18n';
 import {
   buildPairPatternSummary,
   formatDurationMs,
@@ -46,7 +47,7 @@ const STATE_COLORS: Record<HistoryStateKind, string> = {
   baseline: '#6B6F76',
 };
 
-function stateLabel(kind: HistoryStateKind) {
+function stateLabel(kind: HistoryStateKind): TranslationKey {
   if (kind === 'available-again') return 'AVAILABLE AGAIN';
   if (kind === 'unavailable') return 'UNAVAILABLE';
   if (kind === 'expired') return 'EXPIRED';

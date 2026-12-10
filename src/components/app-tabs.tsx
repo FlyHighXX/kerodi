@@ -27,7 +27,7 @@ export default function AppTabs() {
             if (navigation.isFocused()) scrollFreeriderToTop();
           },
         })}>
-        <NativeTabs.Trigger.Label>Freerider</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>{t('Freerider')}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="car.fill" md="directions_car" />
       </NativeTabs.Trigger>
 

@@ -6,7 +6,7 @@ import {
   type FreerideLocation,
   type RouteOffer,
 } from '@/lib/freerider';
-import { translate } from '@/lib/i18n';
+import { translate, type TranslationKey } from '@/lib/i18n';
 
 export type RouteStatus = 'active' | 'unavailable' | 'expired';
 
@@ -87,7 +87,7 @@ export type PairTotal = {
 };
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS: TranslationKey[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Remove the old device-owned history copy; the worker is authoritative. */
 export async function clearLocalRouteHistory() {

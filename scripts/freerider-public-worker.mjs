@@ -1,5 +1,7 @@
 import * as webPush from 'web-push';
 
+import { routePushMessage } from './lib/push-i18n.mjs';
+
 const API_URL = 'https://hertzfreerider.se/api/transport-routes/';
 const LOCATIONS_URL = 'https://hertzfreerider.se/api/locations/';
 const EXPO_PUSH_URL = 'https://api.expo.dev/v2/push/send';
@@ -512,7 +514,15 @@ function publicSession(session) {
     durationMinutes: session.durationMinutes,
     createdAt: session.createdAt,
     expiresAt: session.expiresAt,
+    locale: session.locale === 'sv' ? 'sv' : 'en',
   };
+}
+
+function addRouteGroup(grouped, token, locale, route) {
+  const key = `${token}\0${locale}`;
+  const group = grouped.get(key) ?? { token, locale, matches: [] };
+  group.matches.push(route);
+  grouped.set(key, group);
 }
 
 function sessionMatches(session, route) {
@@ -533,6 +543,7 @@ async function startSession(env, input) {
   const from = typeof input.from === 'string' ? input.from.trim() : '';
   const to = typeof input.to === 'string' ? input.to.trim() : '';
   const excludeCountry = typeof input.excludeCountry === 'string' ? input.excludeCountry.trim().toUpperCase() : '';
+  const locale = input.locale === 'sv' ? 'sv' : 'en';
   const durationMinutes = clampMinutes(input.durationMinutes ?? DEFAULT_DURATION_MINUTES);
   const pollSeconds = clampSeconds(input.pollSeconds ?? DEFAULT_POLL_SECONDS);
   const baseline = await fetchRoutes(env);
@@ -549,6 +560,7 @@ async function startSession(env, input) {
     existing.pollSeconds = pollSeconds;
     existing.expiresAt = expiresAt;
     existing.excludeCountry = excludeCountry;
+    existing.locale = locale;
     existing.seenRouteIds = currentIds;
     if (!Array.isArray(existing.notifiedReappearanceKeys)) existing.notifiedReappearanceKeys = [];
     await writeSessions(env, sessions);
@@ -565,6 +577,7 @@ async function startSession(env, input) {
     pollSeconds,
     createdAt: now,
     expiresAt,
+    locale,
     seenRouteIds: currentIds,
     notifiedReappearanceKeys: [],
   };
@@ -630,25 +643,14 @@ async function sendExpoPush(token, payload) {
   }
 }
 
-async function sendRoutePush(env, token, matches, kind = 'new') {
+async function sendRoutePush(env, token, matches, kind = 'new', locale = 'en') {
   if (matches.length === 0) return;
   const first = matches[0];
-  const availableAgain = kind === 'available-again';
-  const title = availableAgain
-    ? matches.length === 1
-      ? 'Freerider route available again'
-      : `${matches.length} Freerider routes available again`
-    : matches.length === 1
-      ? 'New Freerider route'
-      : `${matches.length} new Freerider routes`;
-  const summary =
-    matches.length === 1
-      ? `${first.pickupName} → ${first.returnName}`
-      : `${first.pickupName} → ${first.returnName} and ${matches.length - 1} more`;
+  const { title, body } = routePushMessage(locale, matches, kind);
   try {
     const payload = {
       title,
-      body: availableAgain ? `Back: ${summary}` : summary,
+      body,
       sound: 'default',
       channelId: 'freerider',
       data: {
@@ -697,6 +699,7 @@ async function pollOnce(env, prefetchedFeed) {
   };
 
   for (const session of sessions) {
+    const locale = session.locale === 'sv' ? 'sv' : 'en';
     const seen = new Set(Array.isArray(session.seenRouteIds) ? session.seenRouteIds.filter((id) => typeof id === 'number') : []);
     const newMatches = feed.routes.filter(
       (route) => !seen.has(route.id) && !notifyReappeared.has(route.id) && sessionMatches(session, route),
@@ -711,25 +714,23 @@ async function pollOnce(env, prefetchedFeed) {
       const key = `${route.id}:${transitionAt(route.id)}`;
       if (notified.has(key)) continue;
       notified.add(key);
-      const token = session.token;
-      againGroups.set(token, [...(againGroups.get(token) ?? []), route]);
+      addRouteGroup(againGroups, session.token, locale, route);
     }
     session.notifiedReappearanceKeys = [...notified].slice(-200);
 
     for (const route of newMatches) {
-      const token = session.token;
-      newGroups.set(token, [...(newGroups.get(token) ?? []), route]);
+      addRouteGroup(newGroups, session.token, locale, route);
     }
   }
 
   await writeSessions(env, sessions);
 
-  for (const [token, matches] of newGroups) {
-    await sendRoutePush(env, token, matches, 'new');
+  for (const group of newGroups.values()) {
+    await sendRoutePush(env, group.token, group.matches, 'new', group.locale);
     notifications += 1;
   }
-  for (const [token, matches] of againGroups) {
-    await sendRoutePush(env, token, matches, 'available-again');
+  for (const group of againGroups.values()) {
+    await sendRoutePush(env, group.token, group.matches, 'available-again', group.locale);
     notifications += 1;
   }
 
@@ -914,8 +915,11 @@ async function handleFetch(request, env) {
     const tokens = Array.isArray(state.tokens) ? state.tokens : [];
     const token = typeof body.token === 'string' ? body.token.trim() : '';
     if (!token) return json(400, { error: 'token is required' });
+    const locales = state.locales && typeof state.locales === 'object' && !Array.isArray(state.locales) ? { ...state.locales } : {};
     const next = body.enabled === true ? [...new Set([...tokens, token])] : tokens.filter((value) => value !== token);
-    await writeJsonKv(env, WORKER_ALERTS_KEY, { ...state, tokens: next });
+    if (body.enabled === true) locales[token] = body.locale === 'sv' ? 'sv' : 'en';
+    else delete locales[token];
+    await writeJsonKv(env, WORKER_ALERTS_KEY, { ...state, tokens: next, locales });
     return json(200, { ok: true, tokens: next.length });
   }
 

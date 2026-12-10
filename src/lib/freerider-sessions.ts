@@ -22,6 +22,8 @@ export const SESSION_POLL_SECONDS = 60;
 export const DEFAULT_DURATION_MINUTES = 60;
 export const DURATION_PRESETS = [15, 60, 240, 480, 1440];
 
+export type PushLocale = 'en' | 'sv';
+
 export type FreeriderSession = {
   id: string;
   from: string;
@@ -31,6 +33,8 @@ export type FreeriderSession = {
   durationMinutes: number;
   createdAt: number;
   expiresAt: number;
+  /** Language used for notifications created by the worker. */
+  locale?: PushLocale;
 };
 
 type StartInput = {
@@ -39,6 +43,7 @@ type StartInput = {
   to: string;
   durationMinutes: number;
   excludeCountry?: string;
+  locale?: PushLocale;
 };
 
 type WorkerFetchOptions = {
@@ -212,16 +217,20 @@ export function fetchWorkerAlertsStatus() {
 }
 
 /** Register or remove this device's token from watchdog-owned worker alerts. */
-export async function setWorkerAlertRegistration(enabled: boolean) {
+export async function setWorkerAlertRegistration(enabled: boolean, locale: PushLocale = 'en') {
   if (!enabled) {
     const token = await readStoredFreeriderPushToken();
     if (!token) return { ok: true, tokens: 0 };
     return post<{ ok: boolean; tokens: number }>('/worker-alerts', { token, enabled: false });
   }
 
-  const token = await ensureFreeriderPushToken();
+  const token = await ensureFreeriderPushToken(locale === 'sv' ? 'sv' : 'en');
   if (!token) throw new Error(translate('Allow notifications to receive worker alerts.'));
-  return post<{ ok: boolean; tokens: number }>('/worker-alerts', { token, enabled: true });
+  return post<{ ok: boolean; tokens: number }>('/worker-alerts', {
+    token,
+    enabled: true,
+    locale: locale === 'sv' ? 'sv' : 'en',
+  });
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -393,6 +402,7 @@ export async function loadFreeriderSessions(token: string): Promise<FreeriderSes
 export async function startFreeriderSession(input: StartInput): Promise<FreeriderSession> {
   const payload = await post<{ session: FreeriderSession }>('/start', {
     ...input,
+    locale: input.locale === 'sv' ? 'sv' : 'en',
     pollSeconds: SESSION_POLL_SECONDS,
   });
   const sessions = await readCachedSessions();

@@ -29,7 +29,7 @@ import { useI18n } from '@/providers/locale-provider';
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const {
     showUnavailable,
     setShowUnavailable,
@@ -87,7 +87,7 @@ export default function SettingsScreen() {
     let active = true;
     setWorkerAlertsBusy(true);
     setWorkerAlertsError(null);
-    void setWorkerAlertRegistration(workerAlertsEnabled)
+    void setWorkerAlertRegistration(workerAlertsEnabled, locale)
       .then(() => {
         if (active) void writeWorkerAlertsEnabled(workerAlertsEnabled);
       })
@@ -108,7 +108,7 @@ export default function SettingsScreen() {
     return () => {
       active = false;
     };
-  }, [workerAlertsEnabled, t]);
+  }, [locale, workerAlertsEnabled, t]);
 
   const saveWorkerUrl = useCallback(async () => {
     if (!isValidWorkerUrl(workerUrlDraft)) {

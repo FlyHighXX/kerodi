@@ -31,7 +31,7 @@ export default function AppTabs() {
             <TabButton icon={{ ios: 'house.fill', web: 'home' }}>{t('Home')}</TabButton>
           </TabTrigger>
           <TabTrigger name="freerider" href="/freerider" asChild>
-            <TabButton icon={{ ios: 'car.fill', web: 'directions_car' }}>Freerider</TabButton>
+            <TabButton icon={{ ios: 'car.fill', web: 'directions_car' }}>{t('Freerider')}</TabButton>
           </TabTrigger>
           <TabTrigger name="listeners" href="/listeners" asChild>
             <TabButton icon={{ ios: 'bell.fill', web: 'notifications_active' }}>

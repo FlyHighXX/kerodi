@@ -73,7 +73,7 @@ export function FreeriderListenerPanel({
   locations,
 }: Props) {
   const theme = useTheme();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { excludeNorway } = useFreeriderViewSettings();
   const syncingExclusionRef = useRef(false);
   const [pushToken, setPushToken] = useState<string | null>(null);
@@ -117,11 +117,14 @@ export function FreeriderListenerPanel({
     };
   }, []);
 
-  // Keep already-running listeners in sync when the Norway filter changes.
+  // Keep already-running listeners in sync when filters or notification language change.
   useEffect(() => {
     if (!pushToken || syncingExclusionRef.current) return;
     const desired = excludeNorway ? 'NO' : '';
-    const stale = sessions.filter((session) => (session.excludeCountry ?? '') !== desired);
+    const stale = sessions.filter(
+      (session) =>
+        (session.excludeCountry ?? '') !== desired || (session.locale ?? 'en') !== locale,
+    );
     if (stale.length === 0) return;
 
     syncingExclusionRef.current = true;
@@ -133,6 +136,7 @@ export function FreeriderListenerPanel({
           to: session.to,
           durationMinutes: session.durationMinutes,
           excludeCountry: desired,
+          locale,
         }),
       ),
     )
@@ -141,17 +145,17 @@ export function FreeriderListenerPanel({
       .finally(() => {
         syncingExclusionRef.current = false;
       });
-  }, [excludeNorway, load, pushToken, sessions]);
+  }, [excludeNorway, load, locale, pushToken, sessions]);
 
   const activeToken = useCallback(async () => {
-    const token = pushToken ?? (await ensureFreeriderPushToken());
+    const token = await ensureFreeriderPushToken(locale);
     if (!token) {
       setError(t('Allow notifications for Kerodi in system settings to start a listener.'));
       return null;
     }
     setPushToken(token);
     return token;
-  }, [pushToken, t]);
+  }, [locale, t]);
 
   const updateRule = useCallback(
     (id: string, patch: Partial<FreeriderListenerRule>) => {
@@ -173,6 +177,7 @@ export function FreeriderListenerPanel({
           to: rule.to.trim(),
           durationMinutes,
           excludeCountry: excludeNorway ? 'NO' : '',
+          locale,
         });
         await load(token);
       } catch (cause) {
@@ -181,7 +186,7 @@ export function FreeriderListenerPanel({
         setBusy(false);
       }
     },
-    [activeToken, durationMinutes, excludeNorway, load, t],
+    [activeToken, durationMinutes, excludeNorway, load, locale, t],
   );
 
   const handleStopSession = useCallback(

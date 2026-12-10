@@ -90,9 +90,13 @@ export function normalizeRoutes(groups: FreerideRouteGroup[]): RouteOffer[] {
       routes.push({
         ...route,
         pickupName:
-          route.pickupLocation.name?.trim() || group.pickupLocationName || 'Unknown pickup',
+          route.pickupLocation.name?.trim() ||
+          group.pickupLocationName ||
+          translate('Unknown pickup'),
         returnName:
-          route.returnLocation.name?.trim() || group.returnLocationName || 'Unknown return',
+          route.returnLocation.name?.trim() ||
+          group.returnLocationName ||
+          translate('Unknown return'),
       });
     }
   }
