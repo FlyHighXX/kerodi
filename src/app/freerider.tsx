@@ -432,9 +432,6 @@ function RouteCard({
           <ThemedText type="smallBold">
             {route.pickupName} → {route.returnName}
           </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {route.carModel || t('Car on request')}
-          </ThemedText>
         </View>
         {badgeLabel ? (
           <View
@@ -448,6 +445,16 @@ function RouteCard({
         ) : null}
       </View>
 
+      <ThemedText type="small">
+        {t('Bookable timeslot: {{pickup}} – {{returnBy}}', {
+          pickup: formatLocalDateTime(route.availableAt),
+          returnBy: formatLocalDateTime(route.latestReturn),
+        })}
+      </ThemedText>
+      <ThemedText type="small" themeColor="textSecondary">
+        {t('Booking closes: {{time}}', { time: formatLocalDateTime(route.expireTime) })}
+      </ThemedText>
+
       <View style={styles.facts}>
         <ThemedText type="small">{route.distance} km</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
@@ -460,13 +467,7 @@ function RouteCard({
       </View>
 
       <ThemedText type="small" themeColor="textSecondary">
-        {t('Bookable timeslot: {{pickup}} – {{returnBy}}', {
-          pickup: formatLocalDateTime(route.availableAt),
-          returnBy: formatLocalDateTime(route.latestReturn),
-        })}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Booking closes: {{time}}', { time: formatLocalDateTime(route.expireTime) })}
+        {route.carModel || t('Car on request')}
       </ThemedText>
       {lastStateText ? (
         <Pressable
