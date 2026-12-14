@@ -28,8 +28,6 @@ import {
   type RouteOffer,
 } from '@/lib/freerider';
 import {
-  formatHistoryDateTime,
-  latestHistoryState,
   routeFromHistory,
   type RouteHistoryRecord,
 } from '@/lib/freerider-history';
@@ -410,12 +408,6 @@ function RouteCard({
   onOpenHistory: () => void;
 }) {
   const { t } = useI18n();
-  const lastState = record ? latestHistoryState(record) : null;
-  const lastStateText = lastState
-    ? lastState.kind === 'baseline'
-      ? t('Baseline · first seen {{time}}', { time: formatHistoryDateTime(lastState.at) })
-      : t('Last change {{time}}', { time: formatHistoryDateTime(lastState.at) })
-    : null;
   const badgeLabel =
     record?.status === 'unavailable'
       ? t('UNAVAILABLE')
@@ -429,11 +421,12 @@ function RouteCard({
     <ThemedView type="backgroundElement" style={styles.routeCard}>
       <View style={styles.routeTop}>
         <View style={styles.routeTitle}>
-          <ThemedText type="smallBold">
-            {route.pickupName} → {route.returnName}
-          </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary">
-            {route.carModel || t('Car on request')}
+          <ThemedText type="default" style={styles.routeName}>
+            {route.pickupName}
+            <ThemedText type="default" style={styles.routeArrow}>
+              {'  →  '}
+            </ThemedText>
+            {route.returnName}
           </ThemedText>
         </View>
         {badgeLabel ? (
@@ -443,51 +436,44 @@ function RouteCard({
               record?.status === 'unavailable' && styles.badgeUnavailable,
               record?.status === 'expired' && styles.badgeExpired,
             ]}>
-            <ThemedText type="smallBold">{badgeLabel}</ThemedText>
+            <ThemedText type="smallBold" style={styles.badgeText}>
+              {badgeLabel}
+            </ThemedText>
           </View>
         ) : null}
       </View>
 
-      <View style={styles.facts}>
-        <ThemedText type="small">{route.distance} km</ThemedText>
-        <ThemedText type="small" themeColor="textSecondary">
-          ·
+      <View style={styles.windowBlock}>
+        <ThemedText type="small" style={styles.windowLabel}>
+          {t('Bookable timeslot')}
         </ThemedText>
-        <ThemedText type="small">{formatDuration(route.travelTime)}</ThemedText>
-        <ThemedText type="small" themeColor="textSecondary">
-          · {route.pickupLocation.country.toUpperCase()}
+        <ThemedText type="small" style={styles.windowValue}>
+          {formatLocalDateTime(route.availableAt)} – {formatLocalDateTime(route.latestReturn)}
+        </ThemedText>
+        <ThemedText type="small" themeColor="textSecondary" style={styles.windowClose}>
+          {t('Booking closes: {{time}}', { time: formatLocalDateTime(route.expireTime) })}
         </ThemedText>
       </View>
 
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Available {{time}}', { time: formatLocalDateTime(route.availableAt) })}
+      <ThemedText type="small" themeColor="textSecondary" style={styles.meta}>
+        {route.distance} km · {formatDuration(route.travelTime)} · {route.pickupLocation.country.toUpperCase()} · {route.carModel || t('Car on request')}
       </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Return by {{time}}', { time: formatLocalDateTime(route.latestReturn) })}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Expires {{time}}', { time: formatLocalDateTime(route.expireTime) })}
-      </ThemedText>
-      {lastStateText ? (
-        <Pressable
-          onPress={onOpenHistory}
-          hitSlop={4}
-          style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {lastStateText}
-          </ThemedText>
-          <ThemedText type="link">{t('View full history')}</ThemedText>
-        </Pressable>
-      ) : null}
 
-      <FreeriderRouteLink
-        url={FREERIDER_SITE_URL}
-        pickupName={route.pickupName}
-        returnName={route.returnName}
-        carModel={route.carModel}
-        style={styles.siteLink}>
-        <ThemedText type="linkPrimary">{t('Book on hertzfreerider.se')}</ThemedText>
-      </FreeriderRouteLink>
+      <View style={styles.cardActions}>
+        <Pressable onPress={onOpenHistory} hitSlop={6} style={({ pressed }) => pressed && styles.pressed}>
+          <ThemedText type="small" themeColor="textSecondary" style={styles.historyLink}>
+            {t('History')}
+          </ThemedText>
+        </Pressable>
+        <FreeriderRouteLink
+          url={FREERIDER_SITE_URL}
+          pickupName={route.pickupName}
+          returnName={route.returnName}
+          carModel={route.carModel}
+          style={styles.siteLink}>
+          <ThemedText type="linkPrimary">{t('Book on hertzfreerider.se')}</ThemedText>
+        </FreeriderRouteLink>
+      </View>
     </ThemedView>
   );
 }
@@ -594,9 +580,9 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.three,
   },
   routeCard: {
-    gap: Spacing.one,
+    gap: Spacing.three,
     padding: Spacing.three,
-    borderRadius: Spacing.three,
+    borderRadius: Spacing.four,
   },
   routeTop: {
     flexDirection: 'row',
@@ -605,12 +591,18 @@ const styles = StyleSheet.create({
   },
   routeTitle: {
     flex: 1,
-    gap: Spacing.half,
+  },
+  routeName: {
+    fontWeight: '700',
+  },
+  routeArrow: {
+    color: '#208AEF',
+    fontWeight: '600',
   },
   badge: {
     paddingHorizontal: Spacing.two,
     paddingVertical: Spacing.half,
-    borderRadius: Spacing.two,
+    borderRadius: Spacing.five,
     backgroundColor: '#FFCC00',
   },
   badgeUnavailable: {
@@ -619,19 +611,49 @@ const styles = StyleSheet.create({
   badgeExpired: {
     backgroundColor: '#8E8E93',
   },
-  facts: {
+  badgeText: {
+    fontSize: 11,
+    lineHeight: 16,
+    letterSpacing: 0.4,
+    color: '#1C1C1C',
+  },
+  windowBlock: {
+    gap: 2,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    borderLeftWidth: 3,
+    borderLeftColor: '#208AEF',
+    borderRadius: Spacing.one,
+    backgroundColor: 'rgba(32, 138, 239, 0.07)',
+  },
+  windowLabel: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: '#208AEF',
+  },
+  windowValue: {
+    fontWeight: '600',
+  },
+  windowClose: {
+    marginTop: 2,
+  },
+  meta: {
+    lineHeight: 20,
+  },
+  cardActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: Spacing.one,
+    justifyContent: 'space-between',
+    gap: Spacing.two,
   },
-  historyButton: {
-    alignSelf: 'flex-start',
-    gap: Spacing.half,
+  historyLink: {
+    textDecorationLine: 'underline',
   },
   siteLink: {
     alignSelf: 'flex-start',
-    marginTop: Spacing.one,
   },
   center: {
     paddingVertical: Spacing.five,
