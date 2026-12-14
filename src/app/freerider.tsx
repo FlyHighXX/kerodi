@@ -460,13 +460,13 @@ function RouteCard({
       </View>
 
       <ThemedText type="small" themeColor="textSecondary">
-        {t('Available {{time}}', { time: formatLocalDateTime(route.availableAt) })}
+        {t('Bookable timeslot: {{pickup}} – {{returnBy}}', {
+          pickup: formatLocalDateTime(route.availableAt),
+          returnBy: formatLocalDateTime(route.latestReturn),
+        })}
       </ThemedText>
       <ThemedText type="small" themeColor="textSecondary">
-        {t('Return by {{time}}', { time: formatLocalDateTime(route.latestReturn) })}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('Expires {{time}}', { time: formatLocalDateTime(route.expireTime) })}
+        {t('Booking closes: {{time}}', { time: formatLocalDateTime(route.expireTime) })}
       </ThemedText>
       {lastStateText ? (
         <Pressable
