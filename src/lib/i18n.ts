@@ -95,7 +95,7 @@ const sv = {
   EXPIRED: 'UTGÅNGEN',
   ACTIVE: 'AKTIV',
   'Car on request': 'Bil efter överenskommelse',
-  'Bookable timeslot: {{pickup}} – {{returnBy}}': 'Bokningsbart tidsfönster: {{pickup}} – {{returnBy}}',
+  'Bookable timeslot': 'Bokningsbart tidsfönster',
   'Booking closes: {{time}}': 'Bokning stänger: {{time}}',
   'Book on hertzfreerider.se': 'Boka på hertzfreerider.se',
   '{{duration}} left': '{{duration}} kvar',
